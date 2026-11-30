@@ -28,6 +28,8 @@ interface ReportGeneratorProps {
 export const ReportGenerator: React.FC<ReportGeneratorProps> = ({ view, transactions, clients, banks }) => {
   const [selectedClientId, setSelectedClientId] = useState('');
   const [selectedReportType, setSelectedReportType] = useState<OperationType | ''>('');
+  const [searchCode, setSearchCode] = useState('');
+  const [codeScope, setCodeScope] = useState<'client' | 'document'>('client');
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
   const [specificDate, setSpecificDate] = useState(new Date().toISOString().split('T')[0]);
@@ -38,6 +40,22 @@ export const ReportGenerator: React.FC<ReportGeneratorProps> = ({ view, transact
         return transactions.filter(tx => tx.clientId === selectedClientId);
       case 'report-type':
         return transactions.filter(tx => (tx.operationType || 'cheque') === selectedReportType);
+      case 'report-code': {
+        const term = searchCode.trim().toLowerCase();
+        if (!term) return [];
+        if (codeScope === 'client') {
+          const matchingClientIds = new Set(
+            clients
+              .filter(c => (c.code || '').toLowerCase().includes(term))
+              .map(c => c.id)
+          );
+          return transactions.filter(tx => matchingClientIds.has(tx.clientId));
+        }
+        return transactions.filter(tx =>
+          (tx.checkNumber || '').toLowerCase().includes(term) ||
+          tx.id.toLowerCase().includes(term)
+        );
+      }
       case 'report-period':
         if (!startDate || !endDate) return [];
         return transactions.filter(tx => {
@@ -53,7 +71,7 @@ export const ReportGenerator: React.FC<ReportGeneratorProps> = ({ view, transact
       default:
         return [];
     }
-  }, [view, transactions, selectedClientId, selectedReportType, startDate, endDate, specificDate]);
+  }, [view, transactions, clients, selectedClientId, selectedReportType, searchCode, codeScope, startDate, endDate, specificDate]);
 
   const totals = useMemo(() => {
     return filteredTransactions.reduce((acc, tx) => ({
@@ -99,7 +117,7 @@ export const ReportGenerator: React.FC<ReportGeneratorProps> = ({ view, transact
               className="w-full md:w-80 px-4 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm outline-none focus:border-brand-primary"
             >
               <option value="">Selecione um cliente...</option>
-              {clients.map(c => <option key={c.id} value={c.id}>{c.name} {c.code ? `[CÓD: ${c.code}]` : ''}</option>)}
+              {clients.map(c => <option key={c.id} value={c.id}>{c.name || '(Sem nome)'} {c.code ? `[CÓD: ${c.code}]` : ''}</option>)}
             </select>
           </div>
         );
@@ -119,6 +137,60 @@ export const ReportGenerator: React.FC<ReportGeneratorProps> = ({ view, transact
             </select>
           </div>
         );
+      case 'report-code': {
+        const codedClients = clients.filter(c => !!c.code);
+        return (
+          <div className="flex flex-col gap-3">
+            <div className="flex flex-wrap gap-4 items-end">
+              <div className="flex flex-col gap-2 flex-1 min-w-[240px] max-w-md">
+                <label className="text-xs font-bold text-slate-500 uppercase">Pesquisar por Código</label>
+                <div className="relative">
+                  <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
+                  <input
+                    type="text"
+                    value={searchCode}
+                    onChange={(e) => setSearchCode(e.target.value)}
+                    placeholder={codeScope === 'client' ? 'Digite o código do cliente (ex: 12345)...' : 'Digite o nº do cheque, documento ou ID...'}
+                    className="w-full pl-10 pr-4 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm outline-none focus:border-brand-primary font-mono font-semibold"
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-col gap-2">
+                <label className="text-xs font-bold text-slate-500 uppercase">Tipo de Código</label>
+                <select
+                  value={codeScope}
+                  onChange={(e) => setCodeScope(e.target.value as 'client' | 'document')}
+                  className="px-4 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm outline-none focus:border-brand-primary font-semibold text-slate-700"
+                >
+                  <option value="client">Código do Cliente</option>
+                  <option value="document">Nº Documento / Cheque</option>
+                </select>
+              </div>
+
+              {codeScope === 'client' && codedClients.length > 0 && (
+                <div className="flex flex-col gap-2 min-w-[220px]">
+                  <label className="text-xs font-bold text-slate-500 uppercase">Atalho por Cliente</label>
+                  <select
+                    value=""
+                    onChange={(e) => {
+                      if (e.target.value) setSearchCode(e.target.value);
+                    }}
+                    className="px-4 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm outline-none focus:border-brand-primary"
+                  >
+                    <option value="">Selecionar código cadastrado...</option>
+                    {codedClients.map(c => (
+                      <option key={c.id} value={c.code}>
+                        [{c.code}] {c.name || '(Sem nome)'}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+            </div>
+          </div>
+        );
+      }
       case 'report-period':
         return (
           <div className="flex flex-wrap gap-4">
@@ -264,8 +336,9 @@ export const ReportGenerator: React.FC<ReportGeneratorProps> = ({ view, transact
       <header className="flex items-center justify-between print:mb-2">
         <div>
           <h1 className="text-xl md:text-2xl font-bold text-slate-800 print:text-base">
-            {view === 'report-client' ? 'Relatório por Cliente' : 
-             view === 'report-type' ? 'Relatório por Tipo' :
+            {view === 'report-client' ? 'Pesquisa por Cliente' : 
+             view === 'report-type' ? 'Pesquisa por Tipo' :
+             view === 'report-code' ? 'Pesquisa por Código' :
              view === 'report-period' ? 'Relatório por Período' : 
              view === 'report-date' ? 'Relatório por Data' :
              view === 'report-returned' ? 'Relatório de Cheques Devolvidos' :

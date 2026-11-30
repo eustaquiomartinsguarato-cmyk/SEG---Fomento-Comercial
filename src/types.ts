@@ -86,6 +86,7 @@ export type View =
   | 'report-period' 
   | 'report-date' 
   | 'report-type' 
+  | 'report-code'
   | 'report-returned'
   | 'report-open'
   | 'users'

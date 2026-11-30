@@ -28,10 +28,11 @@ interface CheckoutFormProps {
   clients: Client[];
   banks: Bank[];
   settings: SystemSettings;
-  onConfirm: (txs: Transaction[]) => void;
+  onConfirm: (txs: Transaction[]) => Promise<void> | void;
+  onGoToHistory?: () => void;
 }
 
-export const DiscountForm: React.FC<CheckoutFormProps> = ({ clients, banks, settings, onConfirm }) => {
+export const DiscountForm: React.FC<CheckoutFormProps> = ({ clients, banks, settings, onConfirm, onGoToHistory }) => {
   const [clientId, setClientId] = useState('');
   const [bankId, setBankId] = useState('');
   const [operationType, setOperationType] = useState<OperationType>('cheque');
@@ -48,6 +49,7 @@ export const DiscountForm: React.FC<CheckoutFormProps> = ({ clients, banks, sett
   
   const [simulation, setSimulation] = useState<{ netValue: number; installmentValue: number; totalInterest: number }>({ netValue: 0, installmentValue: 0, totalInterest: 0 });
   const [confirmedTxs, setConfirmedTxs] = useState<Transaction[] | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
 
   // Sync settings when they are asynchronously loaded
   useEffect(() => {
@@ -88,21 +90,40 @@ export const DiscountForm: React.FC<CheckoutFormProps> = ({ clients, banks, sett
     });
   }, [value, isTotalValue, tax, installmentsCount, dueDate, daysInterval]);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const resetForm = () => {
+    setConfirmedTxs(null);
+    setClientId('');
+    setBankId('');
+    setOperationType('cheque');
+    setValue(0);
+    setValueInput('');
+    setTax(settings.defaultInterestRate);
+    setTaxInput(settings.defaultInterestRate.toString());
+    setInstallmentsCount(1);
+    setDaysInterval(30);
+    setDueDate('');
+    setCheckNumber('');
+    setIssuer('');
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSaving) return;
     const isBankRequired = operationType === 'cheque';
     const client = clients.find(c => c.id === clientId);
     
     if (!clientId || client?.status === 'blocked' || (isBankRequired && !bankId) || !value || !dueDate) return;
 
-    const today = new Date();
-    today.setHours(0,0,0,0);
-    const totalGross = currentTotalGross;
-    const transactionList: Transaction[] = [];
-    const baseCheckNum = parseInt(checkNumber) || 0;
-    const instGross = currentInstGross;
+    setIsSaving(true);
+    try {
+      const today = new Date();
+      today.setHours(0,0,0,0);
+      const transactionList: Transaction[] = [];
+      const baseCheckNum = parseInt(checkNumber) || 0;
+      const instGross = currentInstGross;
+      const nowIso = new Date().toISOString();
 
-    for (let i = 0; i < installmentsCount; i++) {
+      for (let i = 0; i < installmentsCount; i++) {
         const targetDate = new Date(dueDate + 'T12:00:00');
         targetDate.setDate(targetDate.getDate() + (i * daysInterval));
         
@@ -125,36 +146,25 @@ export const DiscountForm: React.FC<CheckoutFormProps> = ({ clients, banks, sett
           grossValue: instGross,
           interestRate: tax,
           netValue: net,
-          issueDate: new Date().toISOString().split('T')[0],
+          issueDate: nowIso.split('T')[0],
           dueDate: adjustedDate.toISOString().split('T')[0],
           installments: 1,
           status: 'active',
-          createdAt: new Date().toISOString(),
+          createdAt: nowIso,
         };
         transactionList.push(transaction);
       }
 
-    setConfirmedTxs(transactionList);
+      await onConfirm(transactionList);
+      setConfirmedTxs(transactionList);
+    } finally {
+      setIsSaving(false);
+    }
   };
 
-  const handleFinish = () => {
-    if (confirmedTxs) {
-      onConfirm(confirmedTxs);
-      setConfirmedTxs(null);
-      // Reset form
-      setClientId('');
-      setBankId('');
-      setOperationType('cheque');
-      setValue(0);
-      setValueInput('');
-      setTax(settings.defaultInterestRate);
-      setTaxInput(settings.defaultInterestRate.toString());
-      setInstallmentsCount(1);
-      setDaysInterval(30);
-      setDueDate('');
-      setCheckNumber('');
-      setIssuer('');
-    }
+  const handleGoToHistory = () => {
+    resetForm();
+    onGoToHistory?.();
   };
 
   const handlePrint = () => {
@@ -222,26 +232,32 @@ export const DiscountForm: React.FC<CheckoutFormProps> = ({ clients, banks, sett
     const activeClient = clients.find(c => c.id === clientId);
     return (
       <div className="space-y-6">
-        <div className="flex items-center justify-between print:hidden">
-          <button 
-            onClick={() => setConfirmedTxs(null)}
-            className="flex items-center gap-2 text-slate-500 hover:text-slate-800 transition-colors py-2"
-          >
-            <ChevronLeft className="w-5 h-5" /> Voltar para Edição
-          </button>
-          <div className="flex gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-4 print:hidden">
+          <div className="flex items-center gap-2.5 bg-emerald-50 border border-emerald-200 text-emerald-700 px-4 py-2 rounded-xl text-sm font-bold">
+            <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
+            <span>Operação finalizada e salva no sistema!</span>
+          </div>
+          <div className="flex flex-wrap gap-2">
             <button 
               onClick={handlePrint}
-              className="bg-slate-800 text-white px-6 py-2 rounded-xl font-bold flex items-center gap-2 shadow-lg shadow-slate-200 hover:bg-slate-900 transition-all"
+              className="bg-slate-800 text-white px-6 py-2.5 rounded-xl font-bold flex items-center gap-2 shadow-lg shadow-slate-200 hover:bg-slate-900 transition-all"
             >
               <Printer className="w-5 h-5" /> Imprimir Vias
             </button>
             <button 
-              onClick={handleFinish}
-              className="bg-emerald-600 text-white px-8 py-2 rounded-xl font-bold hover:bg-emerald-700 transition-all shadow-lg shadow-emerald-100"
+              onClick={resetForm}
+              className="bg-brand-primary text-white px-6 py-2.5 rounded-xl font-bold hover:bg-indigo-600 transition-all shadow-lg shadow-indigo-100"
             >
-              Concluir e Salvar
+              Nova Operação
             </button>
+            {onGoToHistory && (
+              <button 
+                onClick={handleGoToHistory}
+                className="bg-white border border-slate-200 text-slate-700 px-6 py-2.5 rounded-xl font-bold hover:bg-slate-50 transition-all"
+              >
+                Ver no Histórico
+              </button>
+            )}
           </div>
         </div>
 
@@ -294,7 +310,7 @@ export const DiscountForm: React.FC<CheckoutFormProps> = ({ clients, banks, sett
                       className={c.status === 'blocked' ? 'text-slate-400 bg-slate-50' : ''}
                       style={c.status === 'blocked' ? { color: '#94a3b8', cursor: 'not-allowed' } : {}}
                     >
-                      {c.name} {c.code ? `[CÓD: ${c.code}]` : ''} {c.status === 'blocked' ? '— (BLOQUEADO)' : ''}
+                      {c.name || '(Sem nome)'} {c.code ? `[CÓD: ${c.code}]` : ''} {c.status === 'blocked' ? '— (BLOQUEADO)' : ''}
                     </option>
                   ))}
                 </select>
@@ -507,10 +523,11 @@ export const DiscountForm: React.FC<CheckoutFormProps> = ({ clients, banks, sett
             <div className="col-span-full pt-4">
               <button 
                 type="submit"
-                className="w-full bg-brand-primary text-white py-4 rounded-xl font-bold flex items-center justify-center gap-2 shadow-lg shadow-indigo-100 hover:bg-indigo-600 transition-all active:scale-[0.98]"
+                disabled={isSaving}
+                className="w-full bg-brand-primary text-white py-4 rounded-xl font-bold flex items-center justify-center gap-2 shadow-lg shadow-indigo-100 hover:bg-indigo-600 transition-all active:scale-[0.98] disabled:opacity-60"
               >
                 <CheckCircle2 className="w-5 h-5" />
-                Gerar e Confirmar Lançamentos
+                {isSaving ? 'Salvando Operação...' : 'Finalizar e Salvar Operação'}
               </button>
             </div>
           </form>

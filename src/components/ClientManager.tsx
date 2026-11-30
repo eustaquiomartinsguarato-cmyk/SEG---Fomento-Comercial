@@ -33,9 +33,9 @@ export const ClientManager: React.FC<ClientManagerProps> = ({ clients, onSave, o
   const [loading, setLoading] = useState(false);
 
   const filteredClients = clients.filter(c => 
-    c.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-    c.document.includes(searchTerm) ||
-    (c.code && c.code.toLowerCase().includes(searchTerm.toLowerCase()))
+    (c.name || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
+    (c.document || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
+    (c.code || '').toLowerCase().includes(searchTerm.toLowerCase())
   );
 
   const handleSave = async (e: React.FormEvent<HTMLFormElement>) => {
@@ -43,18 +43,20 @@ export const ClientManager: React.FC<ClientManagerProps> = ({ clients, onSave, o
     setLoading(true);
     try {
       const formData = new FormData(e.currentTarget);
+      const rawLimit = formData.get('creditLimit') as string;
+      const parsedLimit = rawLimit ? Number(rawLimit) : 0;
       
       const clientData: Client = {
         id: editingClient?.id || generateId(),
-        code: (formData.get('code') as string || '').substring(0, 5) || undefined,
-        name: formData.get('name') as string,
-        document: formData.get('document') as string,
-        email: formData.get('email') as string,
-        phone: formData.get('phone') as string,
-        address: formData.get('address') as string,
-        creditLimit: Number(formData.get('creditLimit')),
+        code: (formData.get('code') as string || '').trim().substring(0, 5),
+        name: (formData.get('name') as string || '').trim(),
+        document: (formData.get('document') as string || '').trim(),
+        email: (formData.get('email') as string || '').trim(),
+        phone: (formData.get('phone') as string || '').trim(),
+        address: (formData.get('address') as string || '').trim(),
+        creditLimit: isNaN(parsedLimit) ? 0 : parsedLimit,
         status: (editingClient?.status || 'active') as ClientStatus,
-        observations: formData.get('observations') as string,
+        observations: (formData.get('observations') as string || '').trim(),
         createdAt: editingClient?.createdAt || new Date().toISOString(),
       };
 
@@ -151,26 +153,26 @@ export const ClientManager: React.FC<ClientManagerProps> = ({ clients, onSave, o
                   >
                     <td className="px-6 py-4">
                       <div className="font-semibold text-slate-800 flex items-center gap-2">
-                        {client.name}
+                        {client.name || <span className="text-slate-400 italic">(Sem nome)</span>}
                         {client.code && (
                           <span className="px-1.5 py-0.5 bg-slate-100 border border-slate-200 text-slate-600 rounded text-[9px] font-mono leading-none">
                             CÓD: {client.code}
                           </span>
                         )}
                       </div>
-                      <div className="text-[10px] text-slate-500">{client.document}</div>
+                      <div className="text-[10px] text-slate-500">{client.document || '-'}</div>
                     </td>
                     <td className="px-6 py-4 space-y-1">
                       <div className="flex items-center gap-2 text-slate-600">
-                        <Mail className="w-3 h-3" /> {client.email}
+                        <Mail className="w-3 h-3 shrink-0" /> {client.email || '-'}
                       </div>
                       <div className="flex items-center gap-2 text-slate-600">
-                        <Phone className="w-3 h-3" /> {client.phone}
+                        <Phone className="w-3 h-3 shrink-0" /> {client.phone || '-'}
                       </div>
                     </td>
                     <td className="px-6 py-4">
                       <div className="font-bold text-slate-800">
-                        R$ {client.creditLimit.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                        R$ {(client.creditLimit || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
                       </div>
                     </td>
                     <td className="px-6 py-4">
@@ -201,10 +203,11 @@ export const ClientManager: React.FC<ClientManagerProps> = ({ clients, onSave, o
                         )}
                         <button 
                           onClick={() => { setEditingClient(client); setIsModalOpen(true); }}
-                          className="p-2 text-blue-600 hover:bg-blue-50 rounded-lg transition-colors"
-                          title="Editar"
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-blue-600 bg-blue-50 hover:bg-blue-100 rounded-lg text-xs font-bold transition-colors"
+                          title="Editar Cliente"
                         >
-                          <Edit2 className="w-4 h-4" />
+                          <Edit2 className="w-3.5 h-3.5" />
+                          Editar
                         </button>
                         {role === 'admin' && (
                           <button 
@@ -228,7 +231,7 @@ export const ClientManager: React.FC<ClientManagerProps> = ({ clients, onSave, o
       {/* Modal Cadastro/Edição */}
       {isModalOpen && (
         <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center z-[100] p-4">
-          <div className="bg-white rounded-2xl w-full max-w-2xl shadow-2xl overflow-hidden">
+          <div className="bg-white rounded-2xl w-full max-w-2xl shadow-2xl overflow-hidden max-h-[90vh] overflow-y-auto">
             <div className="p-6 border-b border-slate-100 flex items-center justify-between">
               <h2 className="text-xl font-bold text-slate-800">
                 {editingClient ? 'Editar Cliente' : 'Novo Cliente'}
@@ -237,7 +240,7 @@ export const ClientManager: React.FC<ClientManagerProps> = ({ clients, onSave, o
                 <Plus className="w-6 h-6 rotate-45" />
               </button>
             </div>
-            <form onSubmit={handleSave} className="p-6 space-y-4">
+            <form key={editingClient?.id || 'new'} noValidate onSubmit={handleSave} className="p-6 space-y-4">
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div className="space-y-1 col-span-full md:col-span-1">
                   <label className="text-xs font-bold text-slate-500 uppercase tracking-wider">Código (até 5 dígitos)</label>
@@ -251,37 +254,37 @@ export const ClientManager: React.FC<ClientManagerProps> = ({ clients, onSave, o
                 </div>
                 <div className="space-y-1 col-span-full md:col-span-1">
                   <label className="text-xs font-bold text-slate-500 uppercase tracking-wider">CPF/CNPJ</label>
-                  <input required name="document" defaultValue={editingClient?.document} className="w-full px-4 py-2 border border-slate-200 rounded-lg text-sm bg-slate-50 outline-none focus:border-brand-primary" placeholder="000.000.000-00" />
+                  <input name="document" defaultValue={editingClient?.document || ''} className="w-full px-4 py-2 border border-slate-200 rounded-lg text-sm bg-slate-50 outline-none focus:border-brand-primary" placeholder="000.000.000-00" />
                 </div>
                 <div className="col-span-full space-y-1">
                   <label className="text-xs font-bold text-slate-500 uppercase tracking-wider">Nome Completo</label>
-                  <input required name="name" defaultValue={editingClient?.name} className="w-full px-4 py-2 border border-slate-200 rounded-lg text-sm bg-slate-50 outline-none focus:border-brand-primary" placeholder="Ex: João Silva" />
+                  <input name="name" defaultValue={editingClient?.name || ''} className="w-full px-4 py-2 border border-slate-200 rounded-lg text-sm bg-slate-50 outline-none focus:border-brand-primary" placeholder="Ex: João Silva" />
                 </div>
                 <div className="space-y-1">
                   <label className="text-xs font-bold text-slate-500 uppercase tracking-wider">E-mail</label>
-                  <input required name="email" type="email" defaultValue={editingClient?.email} className="w-full px-4 py-2 border border-slate-200 rounded-lg text-sm bg-slate-50 outline-none focus:border-brand-primary" placeholder="contato@exemplo.com" />
+                  <input name="email" type="text" defaultValue={editingClient?.email || ''} className="w-full px-4 py-2 border border-slate-200 rounded-lg text-sm bg-slate-50 outline-none focus:border-brand-primary" placeholder="contato@exemplo.com" />
                 </div>
                 <div className="space-y-1">
                   <label className="text-xs font-bold text-slate-500 uppercase tracking-wider">Telefone</label>
-                  <input required name="phone" defaultValue={editingClient?.phone} className="w-full px-4 py-2 border border-slate-200 rounded-lg text-sm bg-slate-50 outline-none focus:border-brand-primary" placeholder="(00) 00000-0000" />
+                  <input name="phone" defaultValue={editingClient?.phone || ''} className="w-full px-4 py-2 border border-slate-200 rounded-lg text-sm bg-slate-50 outline-none focus:border-brand-primary" placeholder="(00) 00000-0000" />
                 </div>
                 <div className="col-span-full space-y-1">
                   <label className="text-xs font-bold text-slate-500 uppercase tracking-wider">Endereço</label>
-                  <input required name="address" defaultValue={editingClient?.address} className="w-full px-4 py-2 border border-slate-200 rounded-lg text-sm bg-slate-50 outline-none focus:border-brand-primary" placeholder="Rua, Número, Bairro, Cidade - UF" />
+                  <input name="address" defaultValue={editingClient?.address || ''} className="w-full px-4 py-2 border border-slate-200 rounded-lg text-sm bg-slate-50 outline-none focus:border-brand-primary" placeholder="Rua, Número, Bairro, Cidade - UF" />
                 </div>
                 <div className="space-y-1">
                   <label className="text-xs font-bold text-slate-500 uppercase tracking-wider">Limite de Crédito (R$)</label>
-                  <input required name="creditLimit" type="number" defaultValue={editingClient?.creditLimit} className="w-full px-4 py-2 border border-slate-200 rounded-lg text-sm bg-slate-50 outline-none focus:border-brand-primary" step="0.01" />
+                  <input name="creditLimit" type="number" defaultValue={editingClient?.creditLimit ?? ''} className="w-full px-4 py-2 border border-slate-200 rounded-lg text-sm bg-slate-50 outline-none focus:border-brand-primary" step="0.01" placeholder="0,00" />
                 </div>
                 <div className="col-span-full space-y-1">
                   <label className="text-xs font-bold text-slate-500 uppercase tracking-wider">Observações</label>
-                  <textarea name="observations" defaultValue={editingClient?.observations} className="w-full px-4 py-2 border border-slate-200 rounded-lg text-sm bg-slate-50 outline-none focus:border-brand-primary h-24" />
+                  <textarea name="observations" defaultValue={editingClient?.observations || ''} className="w-full px-4 py-2 border border-slate-200 rounded-lg text-sm bg-slate-50 outline-none focus:border-brand-primary h-24" />
                 </div>
               </div>
               <div className="pt-4 flex justify-end gap-3">
                 <button type="button" onClick={closeModal} className="px-6 py-2 border border-slate-200 rounded-lg text-sm font-semibold hover:bg-slate-50">Cancelar</button>
-                <button type="submit" className="bg-brand-primary text-white px-8 py-2 rounded-lg text-sm font-semibold hover:bg-indigo-600 transition-colors">
-                  {editingClient ? 'Salvar Alterações' : 'Cadastrar Cliente'}
+                <button type="submit" disabled={loading} className="bg-brand-primary text-white px-8 py-2 rounded-lg text-sm font-semibold hover:bg-indigo-600 transition-colors disabled:opacity-50">
+                  {loading ? 'Salvando...' : (editingClient ? 'Salvar Alterações' : 'Cadastrar Cliente')}
                 </button>
               </div>
             </form>

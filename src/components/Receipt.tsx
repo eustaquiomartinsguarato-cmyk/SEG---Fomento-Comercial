@@ -28,7 +28,9 @@ export const Receipt: React.FC<ReceiptProps> = ({ transactions, client, banks, s
         </div>
         <div className="text-right">
           <p className="text-[9px] font-black text-slate-400 uppercase tracking-widest">{copyLabel}</p>
-          <p className="text-xs font-bold text-slate-700 print:text-[10px]">{new Date().toLocaleString('pt-BR')}</p>
+          <p className="text-xs font-bold text-slate-700 print:text-[10px]">
+            {transactions[0]?.createdAt ? new Date(transactions[0].createdAt).toLocaleString('pt-BR') : new Date().toLocaleString('pt-BR')}
+          </p>
         </div>
       </div>
 
@@ -38,8 +40,8 @@ export const Receipt: React.FC<ReceiptProps> = ({ transactions, client, banks, s
             <p className="text-[9px] font-black text-slate-400 uppercase tracking-widest flex items-center gap-1">
               <User className="w-3 h-3" /> Tomador / Cliente
             </p>
-            <p className="text-base md:text-lg font-bold text-slate-800 print:text-sm">{client.name}</p>
-            <p className="text-xs text-slate-600 print:text-[10px]">{client.document}</p>
+            <p className="text-base md:text-lg font-bold text-slate-800 print:text-sm">{client?.name || 'Sem nome'}</p>
+            {client?.document && <p className="text-xs text-slate-600 print:text-[10px]">{client.document}</p>}
           </div>
         </div>
         <div className="space-y-1 text-right">
@@ -89,7 +91,9 @@ export const Receipt: React.FC<ReceiptProps> = ({ transactions, client, banks, s
                   <td className="px-3 py-2 font-semibold text-indigo-700">{tx.issuer}</td>
                   <td className="px-3 py-2">{bank ? `${bank.name} (${bank.code})` : '-'}</td>
                   <td className="px-3 py-2 font-mono text-slate-600">{tx.checkNumber}</td>
-                  <td className="px-3 py-2">{new Date(tx.dueDate).toLocaleDateString('pt-BR')}</td>
+                  <td className="px-3 py-2">
+                    {tx.dueDate ? new Date(tx.dueDate.includes('T') ? tx.dueDate : tx.dueDate + 'T12:00:00').toLocaleDateString('pt-BR') : '-'}
+                  </td>
                   <td className="px-3 py-2 text-right font-bold">
                     {tx.grossValue.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
                   </td>
@@ -106,7 +110,7 @@ export const Receipt: React.FC<ReceiptProps> = ({ transactions, client, banks, s
           <p className="text-[8px] text-slate-400">Assinatura autorizada</p>
         </div>
         <div className="text-center pt-2 border-t border-slate-300 print:border-slate-800">
-          <p className="text-[9px] font-bold text-slate-500 uppercase">{client.name}</p>
+          <p className="text-[9px] font-bold text-slate-500 uppercase">{client?.name || 'Tomador'}</p>
           <p className="text-[8px] text-slate-400">Assinatura do tomador</p>
         </div>
       </div>

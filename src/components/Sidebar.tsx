@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import { 
   LayoutDashboard, 
   Users, 
@@ -16,9 +16,12 @@ import {
   CalendarDays, 
   Settings,
   ChevronRight,
+  ChevronDown,
   LogOut,
   Bell,
-  X
+  X,
+  Search,
+  Hash
 } from 'lucide-react';
 import { View } from '../types';
 import { motion, AnimatePresence } from 'motion/react';
@@ -50,6 +53,21 @@ export const Sidebar: React.FC<SidebarProps> = ({
   isMobileOpen = false,
   onMobileClose
 }) => {
+  const isSearchView = activeView === 'report-client' || activeView === 'report-type' || activeView === 'report-code';
+  const [isSearchOpen, setIsSearchOpen] = useState(isSearchView);
+
+  useEffect(() => {
+    if (isSearchView) {
+      setIsSearchOpen(true);
+    }
+  }, [isSearchView]);
+
+  const searchItems = [
+    { id: 'report-client', label: 'Por Cliente', icon: BarChart3 },
+    { id: 'report-type', label: 'Por Tipo', icon: CreditCard },
+    { id: 'report-code', label: 'Por Código', icon: Hash },
+  ];
+
   const menuItems = [
     { id: 'dashboard', label: 'Painel', icon: LayoutDashboard },
     { id: 'clients', label: 'Clientes', icon: Users },
@@ -58,9 +76,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
     { id: 'discount', label: 'Desconto', icon: CreditCard },
     { id: 'history', label: 'Histórico de Transações', icon: History },
     ...(authRole === 'admin' ? [{ id: 'returned', label: 'Cheques Devolvidos a Receber', icon: RotateCcw }] : []),
+    { type: 'group', id: 'search-group', label: 'Pesquisa', icon: Search },
     { type: 'divider', label: 'Relatórios' },
-    { id: 'report-client', label: 'Por Cliente', icon: BarChart3 },
-    { id: 'report-type', label: 'Por Tipo', icon: CreditCard },
     { id: 'report-returned', label: 'Cheques Devolvidos', icon: RotateCcw },
     { id: 'report-open', label: 'Títulos em Aberto', icon: History },
     { id: 'report-period', label: 'Por Período', icon: Calendar },
@@ -133,6 +150,70 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     <span className="text-[10px] font-bold text-slate-500 uppercase tracking-widest">
                       {item.label}
                     </span>
+                  </li>
+                );
+              }
+
+              if (item.type === 'group') {
+                const Icon = item.icon!;
+                return (
+                  <li key={item.id} className="space-y-1">
+                    <button
+                      type="button"
+                      onClick={() => setIsSearchOpen(prev => !prev)}
+                      className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg transition-all duration-200 group sidebar-item ${
+                        isSearchView && !isSearchOpen
+                          ? 'bg-brand-primary text-white shadow-md'
+                          : isSearchView
+                          ? 'bg-white/10 text-white'
+                          : 'text-slate-400 hover:text-white hover:bg-white/5'
+                      }`}
+                    >
+                      <Icon className={`w-5 h-5 shrink-0 ${isSearchView ? 'text-brand-primary' : 'group-hover:text-brand-primary transition-colors'}`} />
+                      <span className="text-sm font-medium flex-1 text-left">{item.label}</span>
+                      {isSearchOpen ? (
+                        <ChevronDown className="w-4 h-4 opacity-70 shrink-0" />
+                      ) : (
+                        <ChevronRight className="w-4 h-4 opacity-70 shrink-0" />
+                      )}
+                    </button>
+
+                    <AnimatePresence initial={false}>
+                      {isSearchOpen && (
+                        <motion.ul
+                          initial={{ opacity: 0, height: 0 }}
+                          animate={{ opacity: 1, height: 'auto' }}
+                          exit={{ opacity: 0, height: 0 }}
+                          transition={{ duration: 0.15 }}
+                          className="overflow-hidden pl-4 space-y-1 border-l border-white/10 ml-5"
+                        >
+                          {searchItems.map((subItem) => {
+                            const SubIcon = subItem.icon;
+                            const isSubActive = activeView === subItem.id;
+                            return (
+                              <li key={subItem.id}>
+                                <button
+                                  onClick={() => {
+                                    showLoader();
+                                    onViewChange(subItem.id as View);
+                                    onMobileClose?.();
+                                  }}
+                                  className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg transition-all duration-200 group text-left ${
+                                    isSubActive
+                                      ? 'bg-brand-primary text-white shadow-md'
+                                      : 'text-slate-400 hover:text-white hover:bg-white/5'
+                                  }`}
+                                >
+                                  <SubIcon className={`w-4 h-4 shrink-0 ${isSubActive ? 'text-white' : 'group-hover:text-brand-primary transition-colors'}`} />
+                                  <span className="text-xs font-medium flex-1">{subItem.label}</span>
+                                  {isSubActive && <ChevronRight className="w-3.5 h-3.5 opacity-70 shrink-0" />}
+                                </button>
+                              </li>
+                            );
+                          })}
+                        </motion.ul>
+                      )}
+                    </AnimatePresence>
                   </li>
                 );
               }

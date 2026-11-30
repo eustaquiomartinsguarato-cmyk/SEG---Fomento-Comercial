@@ -234,11 +234,15 @@ export default function App() {
   };
 
   const handleNewTransaction = async (txData: Transaction | Transaction[]) => {
-    const newTxs = Array.isArray(txData) ? txData : [txData];
-    for (const tx of newTxs) {
-      await saveItem('transactions', tx);
+    setLoading(true);
+    try {
+      const newTxs = Array.isArray(txData) ? txData : [txData];
+      for (const tx of newTxs) {
+        await saveItem('transactions', tx);
+      }
+    } finally {
+      setLoading(false);
     }
-    setActiveView('history');
   };
 
   const handleSaveUser = async (user: AppUser) => {
@@ -404,7 +408,7 @@ export default function App() {
       case 'banks':
         return <BankManager banks={banks} onSave={handleSaveBank} onDelete={handleDeleteBank} role={session?.role} />;
       case 'discount':
-        return <DiscountForm clients={clients} banks={banks} settings={settings} onConfirm={handleNewTransaction} />;
+        return <DiscountForm clients={clients} banks={banks} settings={settings} onConfirm={handleNewTransaction} onGoToHistory={() => setActiveView('history')} />;
       case 'history':
         return (
           <TransactionHistory 
@@ -419,6 +423,7 @@ export default function App() {
         );
       case 'report-client':
       case 'report-type':
+      case 'report-code':
       case 'report-period':
       case 'report-date':
       case 'report-returned':

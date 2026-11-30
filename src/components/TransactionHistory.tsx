@@ -25,6 +25,7 @@ import {
 } from 'lucide-react';
 import { Client, Bank, Transaction, TransactionStatus, SystemSettings } from '../types';
 import { calculateDaysDiff, calculateInstallmentInterest } from '../lib/calculations';
+import { Receipt } from './Receipt';
 
 interface HistoryManagerProps {
   transactions: Transaction[];
@@ -64,6 +65,81 @@ export const TransactionHistory: React.FC<HistoryManagerProps> = ({
   // Deletion state
   const [deletingTxId, setDeletingTxId] = useState<string | null>(null);
 
+  // Single transaction print modal state
+  const [printingTx, setPrintingTx] = useState<Transaction | null>(null);
+  const [includeBatchInPrint, setIncludeBatchInPrint] = useState(true);
+
+  const getBatchTransactions = (tx: Transaction) => {
+    const baseTime = new Date(tx.createdAt).getTime();
+    const related = transactions.filter(t =>
+      t.clientId === tx.clientId &&
+      Math.abs(new Date(t.createdAt).getTime() - baseTime) <= 5000
+    );
+    if (related.length <= 1) return [tx];
+    return [...related].sort((a, b) =>
+      (a.checkNumber || '').localeCompare(b.checkNumber || '', undefined, { numeric: true, sensitivity: 'base' })
+    );
+  };
+
+  const handlePrintReceipt = () => {
+    const printContent = document.getElementById('single-receipt-content');
+    if (!printContent) return;
+
+    const printWindow = window.open('', '_blank');
+    if (!printWindow) {
+      window.print();
+      return;
+    }
+
+    const styles = Array.from(document.styleSheets)
+      .map(styleSheet => {
+        try {
+          return Array.from(styleSheet.cssRules)
+            .map(rule => rule.cssText)
+            .join('');
+        } catch (e) {
+          return '';
+        }
+      })
+      .join('');
+
+    const html = `
+      <html>
+        <head>
+          <title>${settings.companyName} - Comprovante de Operação</title>
+          <style>
+            ${styles}
+            @media print {
+              body { background: white !important; margin: 0; padding: 12px; }
+              .no-print { display: none !important; }
+            }
+            body {
+              font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+              padding: 24px;
+              background-color: #f8fafc;
+            }
+          </style>
+        </head>
+        <body>
+          <div class="max-w-4xl mx-auto">
+            ${printContent.innerHTML}
+          </div>
+          <script>
+            window.onload = () => {
+              setTimeout(() => {
+                window.print();
+                window.close();
+              }, 600);
+            };
+          </script>
+        </body>
+      </html>
+    `;
+
+    printWindow.document.write(html);
+    printWindow.document.close();
+  };
+
   // Editing state
   const [editingTx, setEditingTx] = useState<Transaction | null>(null);
   const [editClient, setEditClient] = useState('');
@@ -77,10 +153,10 @@ export const TransactionHistory: React.FC<HistoryManagerProps> = ({
     if (!client) return;
 
     const value = tx.grossValue.toLocaleString('pt-BR', { minimumFractionDigits: 2 });
-    const message = `Olá *${client.name}*, informamos que o cheque nº *${tx.checkNumber}* (Emitente: ${tx.issuer}) no valor de *R$ ${value}* foi devolvido em nosso sistema. Favor entrar em contato para regularização. Att: *${settings.companyName || 'Financeiro'}*`;
+    const message = `Olá *${client.name || 'Cliente'}*, informamos que o cheque nº *${tx.checkNumber}* (Emitente: ${tx.issuer}) no valor de *R$ ${value}* foi devolvido em nosso sistema. Favor entrar em contato para regularização. Att: *${settings.companyName || 'Financeiro'}*`;
     
     // Clean phone number (keep only digits)
-    const phone = client.phone.replace(/\D/g, '');
+    const phone = (client.phone || '').replace(/\D/g, '');
     const url = `https://wa.me/55${phone}?text=${encodeURIComponent(message)}`;
     
     window.open(url, '_blank');
@@ -91,9 +167,9 @@ export const TransactionHistory: React.FC<HistoryManagerProps> = ({
     if (!client) return;
 
     const value = tx.grossValue.toLocaleString('pt-BR', { minimumFractionDigits: 2 });
-    const message = `Olá ${client.name}, informamos que o cheque nº ${tx.checkNumber} (Emitente: ${tx.issuer}) no valor de R$ ${value} foi devolvido em nosso sistema. Favor entrar em contato para regularização. Att: ${settings.companyName || 'Financeiro'}`;
+    const message = `Olá ${client.name || 'Cliente'}, informamos que o cheque nº ${tx.checkNumber} (Emitente: ${tx.issuer}) no valor de R$ ${value} foi devolvido em nosso sistema. Favor entrar em contato para regularização. Att: ${settings.companyName || 'Financeiro'}`;
     
-    const phone = client.phone.replace(/\D/g, '');
+    const phone = (client.phone || '').replace(/\D/g, '');
     const url = `sms:+55${phone}?body=${encodeURIComponent(message)}`;
     
     window.location.href = url;
@@ -137,9 +213,10 @@ export const TransactionHistory: React.FC<HistoryManagerProps> = ({
   const filtered = transactions.filter(tx => {
     const client = clients.find(c => c.id === tx.clientId);
     const matchesSearch = 
-      client?.name.toLowerCase().includes(searchTerm.toLowerCase()) || 
-      tx.checkNumber.includes(searchTerm) ||
-      tx.issuer.toLowerCase().includes(searchTerm.toLowerCase());
+      (client?.name || '').toLowerCase().includes(searchTerm.toLowerCase()) || 
+      (client?.code || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
+      (tx.checkNumber || '').includes(searchTerm) ||
+      (tx.issuer || '').toLowerCase().includes(searchTerm.toLowerCase());
     const matchesStatus = statusFilter === 'all' || tx.status === statusFilter;
     return matchesSearch && matchesStatus;
   }).sort((a, b) => {
@@ -387,15 +464,39 @@ export const TransactionHistory: React.FC<HistoryManagerProps> = ({
                         </span>
                       </td>
                       <td className="px-6 py-4 text-right relative">
-                        <button 
-                          onClick={() => setActiveMenuId(activeMenuId === tx.id ? null : tx.id)}
-                          className="p-2 hover:bg-slate-200 rounded-lg transition-colors"
-                        >
-                          <MoreVertical className="w-4 h-4 text-slate-500" />
-                        </button>
+                        <div className="inline-flex items-center justify-end gap-1 no-print">
+                          <button
+                            onClick={() => {
+                              setIncludeBatchInPrint(true);
+                              setPrintingTx(tx);
+                              setActiveMenuId(null);
+                            }}
+                            className="p-2 text-slate-500 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition-colors"
+                            title="Imprimir Comprovante"
+                          >
+                            <Printer className="w-4 h-4" />
+                          </button>
+                          <button 
+                            onClick={() => setActiveMenuId(activeMenuId === tx.id ? null : tx.id)}
+                            className="p-2 hover:bg-slate-200 rounded-lg transition-colors"
+                          >
+                            <MoreVertical className="w-4 h-4 text-slate-500" />
+                          </button>
+                        </div>
                         
                         {activeMenuId === tx.id && (
-                          <div className="absolute right-6 top-12 bg-white rounded-xl shadow-2xl border border-slate-200 w-52 py-2 z-20 animate-in fade-in zoom-in duration-150">
+                          <div className="absolute right-6 top-12 bg-white rounded-xl shadow-2xl border border-slate-200 w-56 py-2 z-20 animate-in fade-in zoom-in duration-150">
+                            <button 
+                              onClick={() => {
+                                setIncludeBatchInPrint(true);
+                                setPrintingTx(tx);
+                                setActiveMenuId(null);
+                              }}
+                              className="w-full h-10 px-4 text-left text-sm font-semibold text-slate-700 hover:bg-slate-50 flex items-center gap-2"
+                            >
+                              <Printer className="w-4 h-4 text-indigo-500" /> Imprimir Comprovante
+                            </button>
+                            <div className="border-t border-slate-100 my-1" />
                             {tx.status === 'active' && (
                               <>
                                 <button 
@@ -904,6 +1005,77 @@ export const TransactionHistory: React.FC<HistoryManagerProps> = ({
           </div>
         </div>
       )}
+
+      {/* MODAL DE IMPRESSÃO DE COMPROVANTE DA TRANSAÇÃO */}
+      {printingTx && (() => {
+        const batchTxs = getBatchTransactions(printingTx);
+        const txsToPrint = includeBatchInPrint && batchTxs.length > 1 ? batchTxs : [printingTx];
+        const clientObj: Client = clients.find(c => c.id === printingTx.clientId) || {
+          id: printingTx.clientId,
+          name: 'Cliente não encontrado',
+          document: '',
+          email: '',
+          phone: '',
+          address: '',
+          creditLimit: 0,
+          status: 'active',
+          observations: '',
+          createdAt: printingTx.createdAt,
+        };
+
+        return (
+          <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-[120] flex items-center justify-center p-4 overflow-y-auto">
+            <div className="bg-white w-full max-w-4xl rounded-3xl shadow-2xl overflow-hidden my-8 animate-in fade-in zoom-in duration-200">
+              <div className="p-6 bg-slate-50 border-b border-slate-100 flex flex-wrap items-center justify-between gap-4">
+                <div className="flex items-center gap-3">
+                  <div className="p-2.5 bg-indigo-100 text-indigo-700 rounded-xl">
+                    <Printer className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h2 className="text-lg font-bold text-slate-800">Comprovante da Transação</h2>
+                    <p className="text-xs text-slate-500">Visualize e imprima as duas vias desta operação.</p>
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-3">
+                  {batchTxs.length > 1 && (
+                    <label className="flex items-center gap-2 text-xs font-semibold text-slate-600 bg-white px-3 py-2 rounded-xl border border-slate-200 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={includeBatchInPrint}
+                        onChange={(e) => setIncludeBatchInPrint(e.target.checked)}
+                        className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                      />
+                      Incluir todos os {batchTxs.length} títulos do lote
+                    </label>
+                  )}
+                  <button
+                    onClick={handlePrintReceipt}
+                    className="bg-slate-800 text-white px-5 py-2.5 rounded-xl font-bold text-xs flex items-center gap-2 hover:bg-slate-900 transition-all shadow-md"
+                  >
+                    <Printer className="w-4 h-4" /> Imprimir Vias
+                  </button>
+                  <button
+                    onClick={() => setPrintingTx(null)}
+                    className="p-2 text-slate-400 hover:text-slate-600 hover:bg-slate-100 rounded-full transition-colors"
+                    title="Fechar"
+                  >
+                    <X className="w-5 h-5" />
+                  </button>
+                </div>
+              </div>
+
+              <div className="p-6 bg-slate-100 max-h-[75vh] overflow-y-auto" id="single-receipt-content">
+                <Receipt
+                  transactions={txsToPrint}
+                  client={clientObj}
+                  banks={banks}
+                  settings={settings}
+                />
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 };
