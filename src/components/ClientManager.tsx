@@ -43,7 +43,7 @@ export const ClientManager: React.FC<ClientManagerProps> = ({ clients, onSave, o
     setLoading(true);
     try {
       const formData = new FormData(e.currentTarget);
-      const rawLimit = formData.get('creditLimit') as string;
+      const rawLimit = (formData.get('creditLimit') as string || '').replace(',', '.').trim();
       const parsedLimit = rawLimit ? Number(rawLimit) : 0;
       
       const clientData: Client = {
