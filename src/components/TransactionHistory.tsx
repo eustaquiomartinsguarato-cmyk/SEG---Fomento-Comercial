@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import { 
   History as HistoryIcon,
   Search,
@@ -21,7 +21,8 @@ import {
   AlertTriangle,
   X,
   MessageCircle,
-  MessageSquare
+  MessageSquare,
+  Users
 } from 'lucide-react';
 import { Client, Bank, Transaction, TransactionStatus, SystemSettings } from '../types';
 import { calculateDaysDiff, calculateInstallmentInterest } from '../lib/calculations';
@@ -69,6 +70,14 @@ export const TransactionHistory: React.FC<HistoryManagerProps> = ({
   const [printingTx, setPrintingTx] = useState<Transaction | null>(null);
   const [includeBatchInPrint, setIncludeBatchInPrint] = useState(true);
 
+  // Print by client modal state
+  const [showClientPrintModal, setShowClientPrintModal] = useState(false);
+  const [clientPrintId, setClientPrintId] = useState('');
+  const [clientPrintStatus, setClientPrintStatus] = useState<'all' | 'active' | 'liquidated' | 'returned'>('all');
+  const [clientPrintDate, setClientPrintDate] = useState('');
+  const [selectedClientTxIds, setSelectedClientTxIds] = useState<string[]>([]);
+  const [clientReceiptTxs, setClientReceiptTxs] = useState<{ txs: Transaction[]; client: Client } | null>(null);
+
   const getBatchTransactions = (tx: Transaction) => {
     const baseTime = new Date(tx.createdAt).getTime();
     const related = transactions.filter(t =>
@@ -110,6 +119,7 @@ export const TransactionHistory: React.FC<HistoryManagerProps> = ({
           <style>
             ${styles}
             @media print {
+              * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
               body { background: white !important; margin: 0; padding: 12px; }
               .no-print { display: none !important; }
             }
@@ -201,7 +211,7 @@ export const TransactionHistory: React.FC<HistoryManagerProps> = ({
     try {
       const issueDateObj = new Date(editIssueDate + 'T12:00:00');
       const dueDateObj = new Date(editDueDate + 'T12:00:00');
-      const days = calculateDaysDiff(issueDateObj, dueDateObj);
+      const days = calculateDaysDiff(issueDateObj, dueDateObj, true);
       const interest = calculateInstallmentInterest(Number(editGrossValue), Number(editInterestRate), days);
       const net = Number(editGrossValue) - interest;
       return net > 0 ? net : 0;
@@ -258,17 +268,53 @@ export const TransactionHistory: React.FC<HistoryManagerProps> = ({
     link.click();
   };
 
-  const handlePrint = () => {
-    const printContent = document.getElementById('transaction-list-print');
-    if (!printContent) return;
+  const getTransactionDays = (tx: Transaction) => {
+    if (tx.issueDate && tx.dueDate) {
+      return calculateDaysDiff(new Date(tx.issueDate + 'T12:00:00'), new Date(tx.dueDate + 'T12:00:00'), true);
+    }
+    if (tx.createdAt && tx.dueDate) {
+      return calculateDaysDiff(
+        new Date(tx.createdAt),
+        new Date(tx.dueDate + (tx.dueDate.includes('T') ? '' : 'T12:00:00')),
+        true
+      );
+    }
+    return 0;
+  };
 
+  const escapeHtml = (str: string) =>
+    str
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+
+  const formatBRL = (value: number) =>
+    value.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+  const printTransactionsList = (txList: Transaction[], subtitleLabel?: string) => {
     const printWindow = window.open('', '_blank');
     if (!printWindow) {
       alert('Por favor, permita pop-ups para imprimir.');
       return;
     }
 
-    // Get all styles from the current document
+    const totalChecksCount = txList.length;
+    const totalGross = txList.reduce((sum, tx) => sum + tx.grossValue, 0);
+    const totalNet = txList.reduce((sum, tx) => sum + tx.netValue, 0);
+    const totalDiscounted = Math.max(0, totalGross - totalNet);
+    const totalDays = txList.reduce((sum, tx) => sum + getTransactionDays(tx), 0);
+    const avgDays = totalChecksCount > 0 ? totalDays / totalChecksCount : 0;
+    const formattedAvgDays = Number.isInteger(avgDays)
+      ? `${avgDays}`
+      : avgDays.toFixed(1).replace('.', ',');
+
+    const uniqueClientIds = Array.from(new Set(txList.map(tx => tx.clientId).filter(Boolean)));
+    const singleClientName = uniqueClientIds.length === 1
+      ? (clients.find(c => c.id === uniqueClientIds[0])?.name || 'Cliente / Tomador')
+      : 'Cliente / Tomador';
+
     const styles = Array.from(document.styleSheets)
       .map(styleSheet => {
         try {
@@ -281,24 +327,229 @@ export const TransactionHistory: React.FC<HistoryManagerProps> = ({
       })
       .join('');
 
+    const rowsHtml = txList.length === 0
+      ? `<tr><td colspan="6" style="text-align:center; padding: 24px; color: #94a3b8;">Nenhuma operação encontrada nos filtros atuais.</td></tr>`
+      : txList.map((tx, index) => {
+          const client = clients.find(c => c.id === tx.clientId);
+          const bank = banks.find(b => b.id === tx.bankId);
+          const taxValue = Math.max(0, tx.grossValue - tx.netValue);
+          const days = getTransactionDays(tx);
+          const typeLabel =
+            tx.operationType === 'promissoria' ? 'PROMISSÓRIA' :
+            tx.operationType === 'nota_fiscal' ? 'NOTA FISCAL' :
+            'CHEQUE';
+          const statusLabel =
+            tx.status === 'active' ? 'ATIVO' :
+            tx.status === 'liquidated' ? 'LIQUIDADO' :
+            'DEVOLVIDO';
+          const rowBg = index % 2 === 0 ? '#ffffff' : '#f8fafc';
+
+          return `
+            <tr style="background-color: ${rowBg};">
+              <td style="color:#475569; white-space:nowrap;">${new Date(tx.createdAt).toLocaleDateString('pt-BR')}</td>
+              <td>
+                <div style="font-weight:700; color:#1e293b; text-transform:uppercase; font-size:10px;">${escapeHtml(client?.name || '-')}</div>
+                ${tx.issuer ? `<div style="font-size:9px; color:#475569; font-weight:700; text-transform:uppercase; margin-top:2px;"><span style="color:#94a3b8;">EMIT:</span> ${escapeHtml(tx.issuer)}</div>` : ''}
+                <div style="margin-top:3px; font-size:8px; font-weight:800; color:#475569;">${typeLabel}</div>
+                <div style="margin-top:3px; padding-top:3px; border-top:1px solid #f1f5f9; font-size:9px; color:#64748b;">
+                  ${escapeHtml(bank ? bank.name : '-')} &bull; Ref: ${escapeHtml(tx.checkNumber || '-')} &bull; <strong style="color:#334155;">DIAS: ${days}</strong>
+                </div>
+              </td>
+              <td style="text-align:right; font-weight:600; white-space:nowrap;">R$ ${formatBRL(tx.grossValue)}</td>
+              <td style="text-align:right; color:#e11d48; font-weight:600; white-space:nowrap;">- R$ ${formatBRL(taxValue)}</td>
+              <td style="text-align:right; color:#059669; font-weight:700; white-space:nowrap;">R$ ${formatBRL(tx.netValue)}</td>
+              <td style="text-align:center; font-weight:800; font-size:9px;">${statusLabel}</td>
+            </tr>
+          `;
+        }).join('');
+
     const html = `
       <html>
         <head>
-          <title>S.E.G - Histórico</title>
+          <title>${escapeHtml(settings.companyName || 'S.E.G')} - Histórico</title>
           <style>
             ${styles}
+            * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; box-sizing: border-box; }
+            body {
+              font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+              background: white !important;
+              color: #0f172a;
+              padding: 20px !important;
+              margin: 0;
+            }
             @media print {
               .no-print { display: none !important; }
-              body { background: white !important; padding: 20px !important; }
-              table { width: 100%; border-collapse: collapse; }
-              th, td { border: 1px solid #e2e8f0; padding: 8px; font-size: 10px; }
+              body { background: white !important; padding: 12px !important; }
+            }
+            table { width: 100%; border-collapse: collapse; margin-bottom: 16px; }
+            th, td { border: 1px solid #cbd5e1; padding: 7px 8px; font-size: 10px; vertical-align: middle; }
+            th { background-color: #f8fafc; color: #475569; font-size: 9px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.04em; text-align: left; }
+            .summary-box {
+              border: 2px solid #cbd5e1;
+              border-radius: 10px;
+              background-color: #f8fafc;
+              padding: 12px;
+              margin-top: 12px;
+              page-break-inside: avoid;
+              break-inside: avoid;
+            }
+            .summary-title {
+              font-size: 10px;
+              font-weight: 800;
+              text-transform: uppercase;
+              letter-spacing: 0.08em;
+              color: #475569;
+              margin: 0 0 10px 0;
+            }
+            .summary-grid {
+              display: grid;
+              grid-template-columns: repeat(5, 1fr);
+              gap: 8px;
+            }
+            .summary-card {
+              background: #ffffff;
+              border: 1px solid #cbd5e1;
+              border-radius: 8px;
+              padding: 8px 10px;
+            }
+            .summary-card.discount {
+              background: #fff1f2;
+              border: 2px solid #fb7185;
+            }
+            .summary-card.net {
+              background: #ecfdf5;
+              border: 2px solid #10b981;
+            }
+            .card-label {
+              font-size: 8px;
+              font-weight: 800;
+              text-transform: uppercase;
+              letter-spacing: 0.05em;
+              color: #64748b;
+              margin-bottom: 4px;
+            }
+            .summary-card.discount .card-label { color: #be123c; }
+            .summary-card.net .card-label { color: #065f46; }
+            .card-value {
+              font-size: 12px;
+              font-weight: 900;
+              color: #0f172a;
+              white-space: nowrap;
+            }
+            .card-sub {
+              font-size: 9px;
+              font-weight: 700;
+              color: #475569;
+              margin-top: 2px;
+              white-space: nowrap;
+            }
+            .summary-card.discount .card-value { color: #be123c; }
+            .summary-card.net .card-value { color: #047857; font-size: 13px; }
+            .signatures {
+              display: grid;
+              grid-template-columns: 1fr 1fr;
+              gap: 48px;
+              margin-top: 44px;
+              page-break-inside: avoid;
+              break-inside: avoid;
+            }
+            .sig-line {
+              border-top: 1px solid #334155;
+              padding-top: 6px;
+              text-align: center;
+            }
+            .sig-name {
+              font-size: 10px;
+              font-weight: 800;
+              text-transform: uppercase;
+              color: #1e293b;
+            }
+            .sig-role {
+              font-size: 8px;
+              font-weight: 600;
+              text-transform: uppercase;
+              color: #64748b;
+              margin-top: 2px;
             }
           </style>
         </head>
         <body>
-          <h1 class="text-2xl font-bold mb-1">S.E.G</h1>
-          <p class="text-xs text-slate-500 mb-6">Histórico de Transações</p>
-          ${printContent.innerHTML}
+          <div style="display:flex; justify-content:space-between; align-items:flex-end; margin-bottom:14px; border-bottom:1px solid #e2e8f0; padding-bottom:8px;">
+            <div>
+              <h1 style="font-size:20px; font-weight:900; margin:0; text-transform:uppercase;">${escapeHtml(settings.companyName || 'S.E.G')}</h1>
+              <p style="font-size:11px; color:#64748b; margin:2px 0 0 0;">${escapeHtml(subtitleLabel || 'Histórico de Transações / Resumo da Operação')}</p>
+            </div>
+            <div style="text-align:right; font-size:9px; color:#64748b;">
+              Emitido em ${new Date().toLocaleString('pt-BR')}
+            </div>
+          </div>
+
+          <table>
+            <thead>
+              <tr>
+                <th>Data Registro</th>
+                <th>Operação (Cliente / Emitente)</th>
+                <th style="text-align:right;">Crédito (Bruto)</th>
+                <th style="text-align:right;">Débito (Taxa)</th>
+                <th style="text-align:right;">Líquido</th>
+                <th style="text-align:center;">Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${rowsHtml}
+            </tbody>
+            <tfoot>
+              <tr style="background-color:#f1f5f9; font-weight:900;">
+                <td colspan="2" style="text-align:right; text-transform:uppercase; font-size:9px; color:#334155;">
+                  Soma de Todos os Cheques (${totalChecksCount} ${totalChecksCount === 1 ? 'cheque' : 'cheques'}):
+                </td>
+                <td style="text-align:right; white-space:nowrap;">R$ ${formatBRL(totalGross)}</td>
+                <td style="text-align:right; color:#be123c; white-space:nowrap;">- R$ ${formatBRL(totalDiscounted)}</td>
+                <td style="text-align:right; color:#047857; white-space:nowrap;">R$ ${formatBRL(totalNet)}</td>
+                <td></td>
+              </tr>
+            </tfoot>
+          </table>
+
+          <div class="summary-box">
+            <p class="summary-title">Resumo Final da Operação</p>
+            <div class="summary-grid">
+              <div class="summary-card">
+                <div class="card-label">Soma dos Cheques</div>
+                <div class="card-value">${totalChecksCount} ${totalChecksCount === 1 ? 'cheque' : 'cheques'}</div>
+                <div class="card-sub">R$ ${formatBRL(totalGross)}</div>
+              </div>
+              <div class="summary-card">
+                <div class="card-label">Média de Dias</div>
+                <div class="card-value" style="color:#4338ca;">${formattedAvgDays} ${avgDays === 1 ? 'dia' : 'dias'}</div>
+                <div class="card-sub">Média dos cheques</div>
+              </div>
+              <div class="summary-card">
+                <div class="card-label">Valor Bruto</div>
+                <div class="card-value">R$ ${formatBRL(totalGross)}</div>
+              </div>
+              <div class="summary-card discount">
+                <div class="card-label">Valor Descontado</div>
+                <div class="card-value">- R$ ${formatBRL(totalDiscounted)}</div>
+              </div>
+              <div class="summary-card net">
+                <div class="card-label">Valor Líquido Final</div>
+                <div class="card-value">R$ ${formatBRL(totalNet)}</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="signatures">
+            <div class="sig-line">
+              <div class="sig-name">${escapeHtml(singleClientName)}</div>
+              <div class="sig-role">Assinatura de Quem Desconta</div>
+            </div>
+            <div class="sig-line">
+              <div class="sig-name">${escapeHtml(settings.companyName || 'S.E.G')}</div>
+              <div class="sig-role">S.E.G — Assinatura Autorizada</div>
+            </div>
+          </div>
+
           <script>
             window.onload = () => {
               setTimeout(() => {
@@ -315,18 +566,80 @@ export const TransactionHistory: React.FC<HistoryManagerProps> = ({
     printWindow.document.close();
   };
 
+  const handlePrint = () => {
+    printTransactionsList(filtered);
+  };
+
+  const clientPrintCandidates = useMemo(() => {
+    if (!clientPrintId) return [];
+    return transactions
+      .filter(tx => {
+        if (tx.clientId !== clientPrintId) return false;
+        if (clientPrintStatus !== 'all' && tx.status !== clientPrintStatus) return false;
+        if (clientPrintDate) {
+          const txDate = (tx.issueDate || tx.createdAt.split('T')[0]);
+          if (txDate !== clientPrintDate) return false;
+        }
+        return true;
+      })
+      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+  }, [transactions, clientPrintId, clientPrintStatus, clientPrintDate]);
+
+  const openClientPrintModal = (preselectClientId?: string, preselectDate?: string) => {
+    const initialClientId = preselectClientId || '';
+    const initialDate = preselectDate || '';
+    setClientPrintId(initialClientId);
+    setClientPrintStatus('all');
+    setClientPrintDate(initialDate);
+    if (initialClientId) {
+      const matching = transactions.filter(tx => {
+        if (tx.clientId !== initialClientId) return false;
+        if (initialDate && (tx.issueDate || tx.createdAt.split('T')[0]) !== initialDate) return false;
+        return true;
+      });
+      setSelectedClientTxIds(matching.map(t => t.id));
+    } else {
+      setSelectedClientTxIds([]);
+    }
+    setShowClientPrintModal(true);
+  };
+
+  const syncSelectionForClient = (nextClientId: string, nextStatus: 'all' | 'active' | 'liquidated' | 'returned', nextDate: string) => {
+    if (!nextClientId) {
+      setSelectedClientTxIds([]);
+      return;
+    }
+    const matching = transactions.filter(tx => {
+      if (tx.clientId !== nextClientId) return false;
+      if (nextStatus !== 'all' && tx.status !== nextStatus) return false;
+      if (nextDate && (tx.issueDate || tx.createdAt.split('T')[0]) !== nextDate) return false;
+      return true;
+    });
+    setSelectedClientTxIds(matching.map(t => t.id));
+  };
+
   return (
     <div className="space-y-6">
-      <header className="flex items-center justify-between">
+      <header className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-slate-800">Histórico de Transações</h1>
           <p className="text-slate-500 text-sm">Visualize e exporte todos os lançamentos do sistema.</p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
+          <button
+            onClick={() => openClientPrintModal()}
+            className="bg-indigo-600 text-white px-4 py-2 rounded-lg font-semibold flex items-center gap-2 hover:bg-indigo-700 transition-colors shadow-sm"
+            title="Selecionar um cliente e imprimir todas as suas transações em uma única folha com resumo"
+          >
+            <Users className="w-4 h-4" />
+            <Printer className="w-4 h-4" />
+            Imprimir por Cliente
+          </button>
           <button 
             onClick={handlePrint}
-            className="p-2 border border-slate-200 rounded-lg hover:bg-slate-50 transition-colors" title="Imprimir">
+            className="px-3 py-2 bg-white border border-slate-200 text-slate-700 rounded-lg font-semibold flex items-center gap-2 hover:bg-slate-50 transition-colors shadow-sm" title="Imprimir lista atual">
             <Printer className="w-5 h-5 text-slate-600" />
+            <span className="hidden sm:inline text-sm">Imprimir Lista</span>
           </button>
           <button 
             onClick={handleExportCSV}
@@ -389,7 +702,7 @@ export const TransactionHistory: React.FC<HistoryManagerProps> = ({
                 <th className="px-6 py-4 text-right">Débito (Taxa)</th>
                 <th className="px-6 py-4 text-right">Líquido</th>
                 <th className="px-6 py-4 text-center">Status</th>
-                <th className="px-6 py-4 text-right">Ações</th>
+                <th className="px-6 py-4 text-right no-print">Ações</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 font-medium">
@@ -405,8 +718,8 @@ export const TransactionHistory: React.FC<HistoryManagerProps> = ({
                   const bank = banks.find(b => b.id === tx.bankId);
                   const taxValue = tx.grossValue - tx.netValue;
                   const days = tx.issueDate && tx.dueDate 
-                    ? calculateDaysDiff(new Date(tx.issueDate + 'T12:00:00'), new Date(tx.dueDate + 'T12:00:00'))
-                    : (tx.createdAt && tx.dueDate ? calculateDaysDiff(new Date(tx.createdAt), new Date(tx.dueDate)) : 0);
+                    ? calculateDaysDiff(new Date(tx.issueDate + 'T12:00:00'), new Date(tx.dueDate + 'T12:00:00'), true)
+                    : (tx.createdAt && tx.dueDate ? calculateDaysDiff(new Date(tx.createdAt), new Date(tx.dueDate + (tx.dueDate.includes('T') ? '' : 'T12:00:00')), true) : 0);
                   
                   return (
                     <tr 
@@ -463,7 +776,7 @@ export const TransactionHistory: React.FC<HistoryManagerProps> = ({
                            'DEVOLVIDO'}
                         </span>
                       </td>
-                      <td className="px-6 py-4 text-right relative">
+                      <td className="px-6 py-4 text-right relative no-print">
                         <div className="inline-flex items-center justify-end gap-1 no-print">
                           <button
                             onClick={() => {
@@ -495,6 +808,15 @@ export const TransactionHistory: React.FC<HistoryManagerProps> = ({
                               className="w-full h-10 px-4 text-left text-sm font-semibold text-slate-700 hover:bg-slate-50 flex items-center gap-2"
                             >
                               <Printer className="w-4 h-4 text-indigo-500" /> Imprimir Comprovante
+                            </button>
+                            <button
+                              onClick={() => {
+                                setActiveMenuId(null);
+                                openClientPrintModal(tx.clientId);
+                              }}
+                              className="w-full h-10 px-4 text-left text-sm font-semibold text-indigo-700 hover:bg-indigo-50 flex items-center gap-2"
+                            >
+                              <Users className="w-4 h-4 text-indigo-600" /> Imprimir Todas do Cliente
                             </button>
                             <div className="border-t border-slate-100 my-1" />
                             {tx.status === 'active' && (
@@ -797,7 +1119,7 @@ export const TransactionHistory: React.FC<HistoryManagerProps> = ({
                 // Live recalculation of Net Value
                 const issueDateObj = new Date(editIssueDate + 'T12:00:00');
                 const dueDateObj = new Date(editDueDate + 'T12:00:00');
-                const days = calculateDaysDiff(issueDateObj, dueDateObj);
+                const days = calculateDaysDiff(issueDateObj, dueDateObj, true);
                 const interest = calculateInstallmentInterest(Number(editGrossValue), Number(editInterestRate), days);
                 const net = Number(editGrossValue) - interest;
                 const finalNet = net > 0 ? net : 0;
@@ -964,7 +1286,7 @@ export const TransactionHistory: React.FC<HistoryManagerProps> = ({
                       try {
                         const inD = new Date(editIssueDate + 'T12:00:00');
                         const outD = new Date(editDueDate + 'T12:00:00');
-                        return calculateDaysDiff(inD, outD);
+                        return calculateDaysDiff(inD, outD, true);
                       } catch {
                         return 0;
                       }
@@ -1076,6 +1398,324 @@ export const TransactionHistory: React.FC<HistoryManagerProps> = ({
           </div>
         );
       })()}
+
+      {/* MODAL DE IMPRESSÃO POR CLIENTE (AGRUPAR TODOS OS CHEQUES DO CLIENTE EM UMA ÚNICA IMPRESSÃO) */}
+      {showClientPrintModal && (() => {
+        const selectedTxs = clientPrintCandidates.filter(tx => selectedClientTxIds.includes(tx.id));
+        const selectedClient = clients.find(c => c.id === clientPrintId);
+        const totalGross = selectedTxs.reduce((sum, tx) => sum + tx.grossValue, 0);
+        const totalNet = selectedTxs.reduce((sum, tx) => sum + tx.netValue, 0);
+        const totalDiscounted = Math.max(0, totalGross - totalNet);
+        const totalDays = selectedTxs.reduce((sum, tx) => sum + getTransactionDays(tx), 0);
+        const avgDays = selectedTxs.length > 0 ? totalDays / selectedTxs.length : 0;
+        const formattedAvgDays = Number.isInteger(avgDays) ? `${avgDays}` : avgDays.toFixed(1).replace('.', ',');
+
+        const clientsWithTx = clients
+          .map(c => ({
+            client: c,
+            count: transactions.filter(t => t.clientId === c.id).length
+          }))
+          .filter(item => item.count > 0);
+
+        return (
+          <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-[125] flex items-center justify-center p-4 overflow-y-auto">
+            <div className="bg-white w-full max-w-4xl rounded-3xl shadow-2xl overflow-hidden my-8 animate-in fade-in zoom-in duration-200">
+              <div className="p-6 bg-slate-50 border-b border-slate-100 flex items-center justify-between gap-4">
+                <div className="flex items-center gap-3">
+                  <div className="p-2.5 bg-indigo-100 text-indigo-700 rounded-xl">
+                    <Users className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h2 className="text-lg font-bold text-slate-800">Imprimir Transações por Cliente</h2>
+                    <p className="text-xs text-slate-500">
+                      Selecione o cliente e os cheques para imprimir tudo em uma única operação com resumo final.
+                    </p>
+                  </div>
+                </div>
+                <button
+                  onClick={() => setShowClientPrintModal(false)}
+                  className="p-2 text-slate-400 hover:text-slate-600 hover:bg-slate-100 rounded-full transition-colors"
+                  title="Fechar"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <div className="p-6 space-y-5">
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                  <div className="space-y-1.5">
+                    <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest">
+                      Selecionar Cliente
+                    </label>
+                    <select
+                      value={clientPrintId}
+                      onChange={(e) => {
+                        const nextId = e.target.value;
+                        setClientPrintId(nextId);
+                        syncSelectionForClient(nextId, clientPrintStatus, clientPrintDate);
+                      }}
+                      className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-semibold outline-none focus:border-brand-primary"
+                    >
+                      <option value="">Escolha um cliente...</option>
+                      {clientsWithTx.map(({ client, count }) => (
+                        <option key={client.id} value={client.id}>
+                          {client.name || '(Sem nome)'} {client.code ? `[${client.code}]` : ''} — ({count} {count === 1 ? 'cheque' : 'cheques'})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest">
+                      Status dos Cheques
+                    </label>
+                    <select
+                      value={clientPrintStatus}
+                      onChange={(e) => {
+                        const nextStatus = e.target.value as 'all' | 'active' | 'liquidated' | 'returned';
+                        setClientPrintStatus(nextStatus);
+                        syncSelectionForClient(clientPrintId, nextStatus, clientPrintDate);
+                      }}
+                      className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-semibold outline-none focus:border-brand-primary"
+                    >
+                      <option value="all">Todos os Status</option>
+                      <option value="active">Somente Ativos</option>
+                      <option value="liquidated">Somente Liquidados</option>
+                      <option value="returned">Somente Devolvidos</option>
+                    </select>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest flex items-center justify-between">
+                      <span>Filtrar por Data (Opcional)</span>
+                      {clientPrintDate && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setClientPrintDate('');
+                            syncSelectionForClient(clientPrintId, clientPrintStatus, '');
+                          }}
+                          className="text-indigo-600 hover:underline font-bold normal-case"
+                        >
+                          Limpar data
+                        </button>
+                      )}
+                    </label>
+                    <input
+                      type="date"
+                      value={clientPrintDate}
+                      onChange={(e) => {
+                        const nextDate = e.target.value;
+                        setClientPrintDate(nextDate);
+                        syncSelectionForClient(clientPrintId, clientPrintStatus, nextDate);
+                      }}
+                      className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-semibold outline-none focus:border-brand-primary"
+                    />
+                  </div>
+                </div>
+
+                {clientPrintId && (
+                  <>
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-bold text-slate-600">
+                        {clientPrintCandidates.length === 0
+                          ? 'Nenhum cheque encontrado para este filtro.'
+                          : `${selectedTxs.length} de ${clientPrintCandidates.length} cheque(s) selecionado(s) para impressão`}
+                      </span>
+                      {clientPrintCandidates.length > 0 && (
+                        <div className="flex gap-3">
+                          <button
+                            type="button"
+                            onClick={() => setSelectedClientTxIds(clientPrintCandidates.map(t => t.id))}
+                            className="font-bold text-indigo-600 hover:underline"
+                          >
+                            Marcar todos
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setSelectedClientTxIds([])}
+                            className="font-bold text-slate-500 hover:underline"
+                          >
+                            Desmarcar todos
+                          </button>
+                        </div>
+                      )}
+                    </div>
+
+                    {clientPrintCandidates.length > 0 && (
+                      <div className="border border-slate-200 rounded-2xl overflow-hidden max-h-64 overflow-y-auto">
+                        <table className="w-full text-xs text-left">
+                          <thead className="bg-slate-50 text-slate-500 font-bold uppercase text-[10px] border-b border-slate-200 sticky top-0">
+                            <tr>
+                              <th className="px-3 py-2.5 w-10 text-center"></th>
+                              <th className="px-3 py-2.5">Data</th>
+                              <th className="px-3 py-2.5">Emitente / Banco / Ref</th>
+                              <th className="px-3 py-2.5 text-center">Dias</th>
+                              <th className="px-3 py-2.5 text-right">Bruto</th>
+                              <th className="px-3 py-2.5 text-right">Desconto</th>
+                              <th className="px-3 py-2.5 text-right">Líquido</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100">
+                            {clientPrintCandidates.map(tx => {
+                              const isChecked = selectedClientTxIds.includes(tx.id);
+                              const bank = banks.find(b => b.id === tx.bankId);
+                              const tax = Math.max(0, tx.grossValue - tx.netValue);
+                              const days = getTransactionDays(tx);
+                              return (
+                                <tr
+                                  key={tx.id}
+                                  onClick={() => {
+                                    setSelectedClientTxIds(prev =>
+                                      prev.includes(tx.id)
+                                        ? prev.filter(id => id !== tx.id)
+                                        : [...prev, tx.id]
+                                    );
+                                  }}
+                                  className={`cursor-pointer transition-colors ${isChecked ? 'bg-indigo-50/40' : 'hover:bg-slate-50'}`}
+                                >
+                                  <td className="px-3 py-2.5 text-center">
+                                    <input
+                                      type="checkbox"
+                                      checked={isChecked}
+                                      onChange={() => {}}
+                                      className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer"
+                                    />
+                                  </td>
+                                  <td className="px-3 py-2.5 text-slate-500 whitespace-nowrap">
+                                    {new Date(tx.createdAt).toLocaleDateString('pt-BR')}
+                                  </td>
+                                  <td className="px-3 py-2.5">
+                                    <div className="font-bold text-slate-800 uppercase">{tx.issuer || '-'}</div>
+                                    <div className="text-[10px] text-slate-500">
+                                      {bank ? bank.name : '-'} • Ref: {tx.checkNumber || '-'}
+                                    </div>
+                                  </td>
+                                  <td className="px-3 py-2.5 text-center font-bold text-slate-700">{days}</td>
+                                  <td className="px-3 py-2.5 text-right font-semibold whitespace-nowrap">
+                                    R$ {formatBRL(tx.grossValue)}
+                                  </td>
+                                  <td className="px-3 py-2.5 text-right font-semibold text-rose-600 whitespace-nowrap">
+                                    - R$ {formatBRL(tax)}
+                                  </td>
+                                  <td className="px-3 py-2.5 text-right font-bold text-emerald-700 whitespace-nowrap">
+                                    R$ {formatBRL(tx.netValue)}
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+
+                    <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 bg-slate-50 p-4 rounded-2xl border border-slate-200">
+                      <div>
+                        <p className="text-[9px] font-black uppercase text-slate-400">Cheques</p>
+                        <p className="text-base font-black text-slate-800">{selectedTxs.length}</p>
+                      </div>
+                      <div>
+                        <p className="text-[9px] font-black uppercase text-slate-400">Média de Dias</p>
+                        <p className="text-base font-black text-indigo-700">{formattedAvgDays} d</p>
+                      </div>
+                      <div>
+                        <p className="text-[9px] font-black uppercase text-slate-400">Valor Bruto</p>
+                        <p className="text-base font-black text-slate-800">R$ {formatBRL(totalGross)}</p>
+                      </div>
+                      <div>
+                        <p className="text-[9px] font-black uppercase text-rose-500">Descontado</p>
+                        <p className="text-base font-black text-rose-600">- R$ {formatBRL(totalDiscounted)}</p>
+                      </div>
+                      <div>
+                        <p className="text-[9px] font-black uppercase text-emerald-600">Líquido Final</p>
+                        <p className="text-base font-black text-emerald-700">R$ {formatBRL(totalNet)}</p>
+                      </div>
+                    </div>
+                  </>
+                )}
+
+                <div className="flex flex-wrap justify-end gap-3 pt-2 border-t border-slate-100">
+                  <button
+                    type="button"
+                    onClick={() => setShowClientPrintModal(false)}
+                    className="px-5 py-2.5 border border-slate-200 text-slate-600 rounded-xl font-bold text-xs hover:bg-slate-50 transition-colors"
+                  >
+                    Cancelar
+                  </button>
+                  {selectedClient && selectedTxs.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setClientReceiptTxs({ txs: selectedTxs, client: selectedClient });
+                        setShowClientPrintModal(false);
+                      }}
+                      className="px-5 py-2.5 bg-white border border-indigo-200 text-indigo-700 rounded-xl font-bold text-xs hover:bg-indigo-50 transition-colors flex items-center gap-2"
+                    >
+                      <Printer className="w-4 h-4" /> Comprovante (2 Vias)
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={selectedTxs.length === 0}
+                    onClick={() => {
+                      const label = selectedClient
+                        ? `Operação do Cliente: ${selectedClient.name || 'Cliente'}`
+                        : 'Resumo da Operação do Cliente';
+                      printTransactionsList(selectedTxs, label);
+                    }}
+                    className="px-6 py-2.5 bg-slate-800 text-white rounded-xl font-bold text-xs hover:bg-slate-900 transition-colors shadow-md flex items-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed"
+                  >
+                    <Printer className="w-4 h-4" /> Imprimir Resumo do Cliente ({selectedTxs.length})
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* MODAL DE COMPROVANTE 2 VIAS PARA O CLIENTE */}
+      {clientReceiptTxs && (
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-[125] flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-white w-full max-w-4xl rounded-3xl shadow-2xl overflow-hidden my-8 animate-in fade-in zoom-in duration-200">
+            <div className="p-6 bg-slate-50 border-b border-slate-100 flex flex-wrap items-center justify-between gap-4">
+              <div className="flex items-center gap-3">
+                <div className="p-2.5 bg-indigo-100 text-indigo-700 rounded-xl">
+                  <Printer className="w-5 h-5" />
+                </div>
+                <div>
+                  <h2 className="text-lg font-bold text-slate-800">Comprovante da Operação — {clientReceiptTxs.client.name}</h2>
+                  <p className="text-xs text-slate-500">{clientReceiptTxs.txs.length} cheque(s) agrupado(s) em 2 vias.</p>
+                </div>
+              </div>
+              <div className="flex items-center gap-3">
+                <button
+                  onClick={handlePrintReceipt}
+                  className="bg-slate-800 text-white px-5 py-2.5 rounded-xl font-bold text-xs flex items-center gap-2 hover:bg-slate-900 transition-all shadow-md"
+                >
+                  <Printer className="w-4 h-4" /> Imprimir Vias
+                </button>
+                <button
+                  onClick={() => setClientReceiptTxs(null)}
+                  className="p-2 text-slate-400 hover:text-slate-600 hover:bg-slate-100 rounded-full transition-colors"
+                  title="Fechar"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+            </div>
+
+            <div className="p-6 bg-slate-100 max-h-[75vh] overflow-y-auto" id="single-receipt-content">
+              <Receipt
+                transactions={clientReceiptTxs.txs}
+                client={clientReceiptTxs.client}
+                banks={banks}
+                settings={settings}
+              />
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

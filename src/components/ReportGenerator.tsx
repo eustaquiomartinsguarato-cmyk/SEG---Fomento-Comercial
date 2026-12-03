@@ -17,6 +17,7 @@ import {
   TrendingDown
 } from 'lucide-react';
 import { Client, Bank, Transaction, View, OperationType } from '../types';
+import { calculateDaysDiff } from '../lib/calculations';
 
 interface ReportGeneratorProps {
   view: View;
@@ -74,12 +75,27 @@ export const ReportGenerator: React.FC<ReportGeneratorProps> = ({ view, transact
   }, [view, transactions, clients, selectedClientId, selectedReportType, searchCode, codeScope, startDate, endDate, specificDate]);
 
   const totals = useMemo(() => {
-    return filteredTransactions.reduce((acc, tx) => ({
-      gross: acc.gross + tx.grossValue,
-      net: acc.net + tx.netValue,
-      tax: acc.tax + (tx.grossValue - tx.netValue),
-      count: acc.count + 1
-    }), { gross: 0, net: 0, tax: 0, count: 0 });
+    const agg = filteredTransactions.reduce((acc, tx) => {
+      let days = 0;
+      if (tx.issueDate && tx.dueDate) {
+        days = calculateDaysDiff(new Date(tx.issueDate + 'T12:00:00'), new Date(tx.dueDate + 'T12:00:00'), true);
+      } else if (tx.createdAt && tx.dueDate) {
+        days = calculateDaysDiff(
+          new Date(tx.createdAt),
+          new Date(tx.dueDate + (tx.dueDate.includes('T') ? '' : 'T12:00:00')),
+          true
+        );
+      }
+      return {
+        gross: acc.gross + tx.grossValue,
+        net: acc.net + tx.netValue,
+        tax: acc.tax + (tx.grossValue - tx.netValue),
+        daysSum: acc.daysSum + days,
+        count: acc.count + 1
+      };
+    }, { gross: 0, net: 0, tax: 0, daysSum: 0, count: 0 });
+    const avgDays = agg.count > 0 ? agg.daysSum / agg.count : 0;
+    return { ...agg, avgDays };
   }, [filteredTransactions]);
 
   const handleExport = () => {
@@ -503,7 +519,64 @@ export const ReportGenerator: React.FC<ReportGeneratorProps> = ({ view, transact
                     </tr>
                   ))}
                 </tbody>
+                <tfoot>
+                  <tr className="bg-slate-50 border-t-2 border-slate-200 font-bold text-xs">
+                    <td colSpan={3} className="px-6 py-3 text-right uppercase text-slate-600">
+                      Soma de Todos os Cheques ({totals.count} • Média: {Number.isInteger(totals.avgDays) ? totals.avgDays : totals.avgDays.toFixed(1).replace('.', ',')} dias):
+                    </td>
+                    <td className="px-6 py-3 text-right text-slate-900">
+                      R$ {totals.gross.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                    </td>
+                    <td className="px-6 py-3 text-right text-emerald-700">
+                      R$ {totals.net.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                    </td>
+                    <td className="px-6 py-3 text-center text-rose-600 text-[10px]">
+                      Desc: - R$ {totals.tax.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                    </td>
+                  </tr>
+                </tfoot>
               </table>
+            </div>
+          </div>
+
+          <div className="hidden print:block mt-4 pt-3 border-t-2 border-slate-300" style={{ pageBreakInside: 'avoid', breakInside: 'avoid' }}>
+            <div className="grid grid-cols-5 gap-2 mb-8">
+              <div className="border border-slate-300 p-2 bg-slate-50">
+                <div className="text-[7px] font-bold uppercase text-slate-500">Soma dos Cheques</div>
+                <div className="text-[11px] font-bold text-slate-800">{totals.count} {totals.count === 1 ? 'cheque' : 'cheques'}</div>
+              </div>
+              <div className="border border-slate-300 p-2 bg-slate-50">
+                <div className="text-[7px] font-bold uppercase text-slate-500">Média de Dias</div>
+                <div className="text-[11px] font-bold text-indigo-700">
+                  {Number.isInteger(totals.avgDays) ? totals.avgDays : totals.avgDays.toFixed(1).replace('.', ',')} dias
+                </div>
+              </div>
+              <div className="border border-slate-300 p-2 bg-white">
+                <div className="text-[7px] font-bold uppercase text-slate-500">Valor Bruto</div>
+                <div className="text-[11px] font-bold text-slate-800">R$ {totals.gross.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</div>
+              </div>
+              <div className="border-2 border-rose-500 p-2 bg-rose-50">
+                <div className="text-[7px] font-bold uppercase text-rose-700">Valor Descontado</div>
+                <div className="text-[11px] font-bold text-rose-700">- R$ {totals.tax.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</div>
+              </div>
+              <div className="border-2 border-emerald-600 p-2 bg-emerald-50">
+                <div className="text-[7px] font-bold uppercase text-emerald-800">Valor Líquido Final</div>
+                <div className="text-[11px] font-bold text-emerald-700">R$ {totals.net.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</div>
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-12 mt-10">
+              <div className="border-t border-slate-600 pt-1.5 text-center">
+                <div className="text-[9px] font-bold uppercase text-slate-800">
+                  {view === 'report-client' && selectedClientId
+                    ? (clients.find(c => c.id === selectedClientId)?.name || 'Cliente / Tomador')
+                    : 'Cliente / Tomador'}
+                </div>
+                <div className="text-[7px] uppercase text-slate-500">Assinatura de Quem Desconta</div>
+              </div>
+              <div className="border-t border-slate-600 pt-1.5 text-center">
+                <div className="text-[9px] font-bold uppercase text-slate-800">S.E.G</div>
+                <div className="text-[7px] uppercase text-slate-500">S.E.G — Assinatura Autorizada</div>
+              </div>
             </div>
           </div>
         </>

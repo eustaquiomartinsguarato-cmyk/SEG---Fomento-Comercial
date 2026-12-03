@@ -23,7 +23,11 @@ export const getAdjustedDueDate = (dateStr: string): Date => {
 /**
  * Calculates number of days between two dates.
  */
-export const calculateDaysDiff = (startDate: Date, endDate: Date): number => {
+export const calculateDaysDiff = (
+  startDate: Date,
+  endDate: Date,
+  includeStartDay: boolean = false
+): number => {
   const start = new Date(startDate);
   start.setHours(0, 0, 0, 0);
   
@@ -31,9 +35,10 @@ export const calculateDaysDiff = (startDate: Date, endDate: Date): number => {
   end.setHours(0, 0, 0, 0);
   
   const diffTime = end.getTime() - start.getTime();
-  const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
+  const diffDays = Math.round(diffTime / (1000 * 60 * 60 * 24));
   
-  return diffDays > 0 ? diffDays : 0;
+  if (diffDays < 0) return 0;
+  return includeStartDay ? diffDays + 1 : diffDays;
 };
 
 /**

@@ -76,8 +76,9 @@ export const DiscountForm: React.FC<CheckoutFormProps> = ({ clients, banks, sett
       const targetDate = new Date(dueDate + 'T12:00:00');
       targetDate.setDate(targetDate.getDate() + (i * daysInterval));
       
-      const adjustedDate = getAdjustedDueDate(targetDate.toISOString().split('T')[0]);
-      const days = calculateDaysDiff(today, adjustedDate);
+      const targetDateStr = `${targetDate.getFullYear()}-${String(targetDate.getMonth() + 1).padStart(2, '0')}-${String(targetDate.getDate()).padStart(2, '0')}`;
+      const adjustedDate = getAdjustedDueDate(targetDateStr);
+      const days = calculateDaysDiff(today, adjustedDate, true);
       const interest = calculateInstallmentInterest(instGross, tax, days);
       totalInterest += interest;
     }
@@ -127,14 +128,18 @@ export const DiscountForm: React.FC<CheckoutFormProps> = ({ clients, banks, sett
         const targetDate = new Date(dueDate + 'T12:00:00');
         targetDate.setDate(targetDate.getDate() + (i * daysInterval));
         
-        const adjustedDate = getAdjustedDueDate(targetDate.toISOString().split('T')[0]);
-        const days = calculateDaysDiff(today, adjustedDate);
+        const targetDateStr = `${targetDate.getFullYear()}-${String(targetDate.getMonth() + 1).padStart(2, '0')}-${String(targetDate.getDate()).padStart(2, '0')}`;
+        const adjustedDate = getAdjustedDueDate(targetDateStr);
+        const days = calculateDaysDiff(today, adjustedDate, true);
         const interest = calculateInstallmentInterest(instGross, tax, days);
         const net = instGross - interest;
 
         const txCheckNumber = checkNumber 
           ? (baseCheckNum + i).toString().padStart(checkNumber.length, '0') 
           : '';
+
+        const localIssueDate = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+        const localDueDate = `${adjustedDate.getFullYear()}-${String(adjustedDate.getMonth() + 1).padStart(2, '0')}-${String(adjustedDate.getDate()).padStart(2, '0')}`;
 
         const transaction: Transaction = {
           id: generateId(),
@@ -146,8 +151,8 @@ export const DiscountForm: React.FC<CheckoutFormProps> = ({ clients, banks, sett
           grossValue: instGross,
           interestRate: tax,
           netValue: net,
-          issueDate: nowIso.split('T')[0],
-          dueDate: adjustedDate.toISOString().split('T')[0],
+          issueDate: localIssueDate,
+          dueDate: localDueDate,
           installments: 1,
           status: 'active',
           createdAt: nowIso,
@@ -198,6 +203,7 @@ export const DiscountForm: React.FC<CheckoutFormProps> = ({ clients, banks, sett
           <style>
             ${styles}
             @media print {
+              * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
               body { background: white !important; margin: 0; padding: 12px; }
               .no-print { display: none !important; }
             }
@@ -574,18 +580,20 @@ export const DiscountForm: React.FC<CheckoutFormProps> = ({ clients, banks, sett
               <p className="text-xs font-bold text-slate-400 uppercase tracking-widest">Lançamentos Sequenciais ({installmentsCount})</p>
               <div className="max-h-60 overflow-y-auto custom-scrollbar pr-2 space-y-2">
                 {[...Array(installmentsCount)].map((_, i) => {
-                  const targetDate = new Date((dueDate || new Date().toISOString().split('T')[0]) + 'T12:00:00');
+                  const today = new Date();
+                  const fallbackDate = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+                  const targetDate = new Date((dueDate || fallbackDate) + 'T12:00:00');
                   targetDate.setDate(targetDate.getDate() + (i * daysInterval));
-                  const adjDate = getAdjustedDueDate(targetDate.toISOString().split('T')[0]);
+                  const targetDateStr = `${targetDate.getFullYear()}-${String(targetDate.getMonth() + 1).padStart(2, '0')}-${String(targetDate.getDate()).padStart(2, '0')}`;
+                  const adjDate = getAdjustedDueDate(targetDateStr);
                   
                   const baseCheckNum = parseInt(checkNumber) || 0;
                   const txCheckNumber = checkNumber 
                     ? (baseCheckNum + i).toString().padStart(checkNumber.length, '0') 
                     : '---';
 
-                  const today = new Date();
                   today.setHours(0,0,0,0);
-                  const days = calculateDaysDiff(today, adjDate);
+                  const days = calculateDaysDiff(today, adjDate, true);
                   const instGross = currentInstGross;
                   const interest = calculateInstallmentInterest(instGross, tax, days);
                   const effectiveRate = (tax / 30) * days;
