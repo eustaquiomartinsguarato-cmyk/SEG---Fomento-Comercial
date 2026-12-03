@@ -21,7 +21,11 @@ import {
   Bell,
   X,
   Search,
-  Hash
+  Hash,
+  Columns3,
+  MessageCircle,
+  Wallet,
+  Receipt
 } from 'lucide-react';
 import { View } from '../types';
 import { motion, AnimatePresence } from 'motion/react';
@@ -33,6 +37,8 @@ interface SidebarProps {
   authName: string;
   onLogout: () => void;
   returnedCount: number;
+  urgentExpensesCount?: number;
+  urgentCrmCount?: number;
   notificationsCount: number;
   onClearNotifications: () => void;
   showLoader: () => void;
@@ -47,6 +53,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   authName, 
   onLogout, 
   returnedCount,
+  urgentExpensesCount = 0,
+  urgentCrmCount = 0,
   notificationsCount,
   onClearNotifications,
   showLoader,
@@ -78,10 +86,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
     ...(authRole === 'admin' ? [{ id: 'returned', label: 'Cheques Devolvidos a Receber', icon: RotateCcw }] : []),
     { type: 'group', id: 'search-group', label: 'Pesquisa', icon: Search },
     { type: 'divider', label: 'Relatórios' },
+    { id: 'report-expenses', label: 'Relatório de Despesas', icon: Receipt },
     { id: 'report-returned', label: 'Cheques Devolvidos', icon: RotateCcw },
     { id: 'report-open', label: 'Títulos em Aberto', icon: History },
     { id: 'report-period', label: 'Por Período', icon: Calendar },
     { id: 'report-date', label: 'Por Data', icon: CalendarDays },
+    { type: 'divider', label: 'CRM & WhatsApp' },
+    { id: 'crm-kanban', label: 'CRM Kanban & Funil', icon: Columns3 },
+    { id: 'whatsapp-crm', label: 'WhatsApp & Agendamentos', icon: MessageCircle },
+    { type: 'divider', label: 'Financeiro & Despesas' },
+    { id: 'financial-control', label: 'Controle Financeiro', icon: Wallet },
+    { id: 'expenses', label: 'Despesas & Compromissos', icon: Receipt },
     { type: 'divider', label: 'Sistema' },
     ...(authRole === 'admin' ? [{ id: 'users', label: 'Gestão de Usuários', icon: Users }] : []),
     { id: 'settings', label: 'Configurações', icon: Settings },
@@ -242,6 +257,22 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-rose-400 opacity-75"></span>
                         <span className="relative inline-flex items-center justify-center h-5 w-5 rounded-full bg-rose-600 text-[10px] font-black text-white">
                           {returnedCount}
+                        </span>
+                      </div>
+                    )}
+                    {item.id === 'expenses' && urgentExpensesCount > 0 && (
+                      <div className="relative flex items-center justify-center mr-1 shrink-0 self-center">
+                        <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-rose-400 opacity-75"></span>
+                        <span className="relative inline-flex items-center justify-center h-5 w-5 rounded-full bg-rose-600 text-[10px] font-black text-white">
+                          {urgentExpensesCount}
+                        </span>
+                      </div>
+                    )}
+                    {item.id === 'crm-kanban' && urgentCrmCount > 0 && (
+                      <div className="relative flex items-center justify-center mr-1 shrink-0 self-center">
+                        <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-amber-400 opacity-75"></span>
+                        <span className="relative inline-flex items-center justify-center h-5 w-5 rounded-full bg-amber-500 text-[10px] font-black text-white">
+                          {urgentCrmCount}
                         </span>
                       </div>
                     )}

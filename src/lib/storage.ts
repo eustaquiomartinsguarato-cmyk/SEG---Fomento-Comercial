@@ -3,13 +3,16 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { Client, Bank, Transaction, SystemSettings } from '../types';
+import { Client, Bank, Transaction, SystemSettings, Expense, CrmLead, ScheduledMessage } from '../types';
 
 const STORAGE_KEYS = {
   CLIENTS: 'factori_clients',
   BANKS: 'factori_banks',
   TRANSACTIONS: 'factori_transactions',
   SETTINGS: 'factori_settings',
+  EXPENSES: 'factori_expenses',
+  CRM_LEADS: 'factori_crm_leads',
+  CRM_MESSAGES: 'factori_crm_messages',
 };
 
 const DEFAULT_SETTINGS: SystemSettings = {
@@ -51,6 +54,23 @@ const SEED_BANKS: Bank[] = [
 
 export const generateId = () => Math.random().toString(36).substring(2, 9);
 
+function safeGetList<T>(key: string): T[] {
+  try {
+    const data = localStorage.getItem(key);
+    return data ? JSON.parse(data) : [];
+  } catch {
+    return [];
+  }
+}
+
+function safeSaveList<T>(key: string, items: T[]) {
+  try {
+    localStorage.setItem(key, JSON.stringify(items));
+  } catch {
+    // Ignore localStorage quota overflow if large attachments exist (Firestore holds primary copy)
+  }
+}
+
 export const storage = {
   getClients: (): Client[] => {
     const data = localStorage.getItem(STORAGE_KEYS.CLIENTS);
@@ -60,7 +80,7 @@ export const storage = {
     }
     return JSON.parse(data);
   },
-  saveClients: (clients: Client[]) => localStorage.setItem(STORAGE_KEYS.CLIENTS, JSON.stringify(clients)),
+  saveClients: (clients: Client[]) => safeSaveList(STORAGE_KEYS.CLIENTS, clients),
 
   getBanks: (): Bank[] => {
     const data = localStorage.getItem(STORAGE_KEYS.BANKS);
@@ -70,17 +90,23 @@ export const storage = {
     }
     return JSON.parse(data);
   },
-  saveBanks: (banks: Bank[]) => localStorage.setItem(STORAGE_KEYS.BANKS, JSON.stringify(banks)),
+  saveBanks: (banks: Bank[]) => safeSaveList(STORAGE_KEYS.BANKS, banks),
 
-  getTransactions: (): Transaction[] => {
-    const data = localStorage.getItem(STORAGE_KEYS.TRANSACTIONS);
-    return data ? JSON.parse(data) : [];
-  },
-  saveTransactions: (txs: Transaction[]) => localStorage.setItem(STORAGE_KEYS.TRANSACTIONS, JSON.stringify(txs)),
+  getTransactions: (): Transaction[] => safeGetList<Transaction>(STORAGE_KEYS.TRANSACTIONS),
+  saveTransactions: (txs: Transaction[]) => safeSaveList(STORAGE_KEYS.TRANSACTIONS, txs),
+
+  getExpenses: (): Expense[] => safeGetList<Expense>(STORAGE_KEYS.EXPENSES),
+  saveExpenses: (expenses: Expense[]) => safeSaveList(STORAGE_KEYS.EXPENSES, expenses),
+
+  getCrmLeads: (): CrmLead[] => safeGetList<CrmLead>(STORAGE_KEYS.CRM_LEADS),
+  saveCrmLeads: (leads: CrmLead[]) => safeSaveList(STORAGE_KEYS.CRM_LEADS, leads),
+
+  getCrmMessages: (): ScheduledMessage[] => safeGetList<ScheduledMessage>(STORAGE_KEYS.CRM_MESSAGES),
+  saveCrmMessages: (msgs: ScheduledMessage[]) => safeSaveList(STORAGE_KEYS.CRM_MESSAGES, msgs),
 
   getSettings: (): SystemSettings => {
     const data = localStorage.getItem(STORAGE_KEYS.SETTINGS);
     return data ? JSON.parse(data) : DEFAULT_SETTINGS;
   },
-  saveSettings: (settings: SystemSettings) => localStorage.setItem(STORAGE_KEYS.SETTINGS, JSON.stringify(settings)),
+  saveSettings: (settings: SystemSettings) => safeSaveList(STORAGE_KEYS.SETTINGS, settings as any),
 };

@@ -16,7 +16,7 @@ import {
   DollarSign,
   TrendingDown
 } from 'lucide-react';
-import { Client, Bank, Transaction, View, OperationType } from '../types';
+import { Client, Bank, Transaction, View, OperationType, Expense, ExpenseCategory } from '../types';
 import { calculateDaysDiff } from '../lib/calculations';
 
 interface ReportGeneratorProps {
@@ -24,11 +24,14 @@ interface ReportGeneratorProps {
   transactions: Transaction[];
   clients: Client[];
   banks: Bank[];
+  expenses?: Expense[];
 }
 
-export const ReportGenerator: React.FC<ReportGeneratorProps> = ({ view, transactions, clients, banks }) => {
+export const ReportGenerator: React.FC<ReportGeneratorProps> = ({ view, transactions, clients, banks, expenses = [] }) => {
   const [selectedClientId, setSelectedClientId] = useState('');
   const [selectedReportType, setSelectedReportType] = useState<OperationType | ''>('');
+  const [expenseCategoryFilter, setExpenseCategoryFilter] = useState<'all' | ExpenseCategory>('all');
+  const [expenseStatusFilter, setExpenseStatusFilter] = useState<'all' | 'pending' | 'paid'>('all');
   const [searchCode, setSearchCode] = useState('');
   const [codeScope, setCodeScope] = useState<'client' | 'document'>('client');
   const [startDate, setStartDate] = useState('');
@@ -98,7 +101,58 @@ export const ReportGenerator: React.FC<ReportGeneratorProps> = ({ view, transact
     return { ...agg, avgDays };
   }, [filteredTransactions]);
 
+  const filteredExpenses = useMemo(() => {
+    if (view !== 'report-expenses') return [];
+    return expenses.filter(exp => {
+      if (expenseCategoryFilter !== 'all' && exp.category !== expenseCategoryFilter) return false;
+      if (expenseStatusFilter !== 'all' && exp.status !== expenseStatusFilter) return false;
+      if (startDate && exp.dueDate < startDate) return false;
+      if (endDate && exp.dueDate > endDate) return false;
+      return true;
+    });
+  }, [view, expenses, expenseCategoryFilter, expenseStatusFilter, startDate, endDate]);
+
+  const expenseTotals = useMemo(() => {
+    const byCat = { advocacia: 0, escritorio: 0, particular: 0, outros: 0 };
+    let total = 0;
+    let paid = 0;
+    let pending = 0;
+    for (const exp of filteredExpenses) {
+      total += exp.amount;
+      byCat[exp.category] = (byCat[exp.category] || 0) + exp.amount;
+      if (exp.status === 'paid') paid += exp.amount;
+      else pending += exp.amount;
+    }
+    return { total, paid, pending, byCat, count: filteredExpenses.length };
+  }, [filteredExpenses]);
+
   const handleExport = () => {
+    if (view === 'report-expenses') {
+      const catNames: Record<ExpenseCategory, string> = {
+        advocacia: 'Advocacia',
+        escritorio: 'Escritório',
+        particular: 'Particular',
+        outros: 'Outros',
+      };
+      const headers = ['Nome', 'Categoria', 'Vencimento', 'Valor', 'Status', 'Recorrente', 'Descrição'];
+      const rows = filteredExpenses.map(exp => [
+        `"${exp.name.replace(/"/g, '""')}"`,
+        catNames[exp.category],
+        exp.dueDate,
+        exp.amount.toFixed(2),
+        exp.status === 'paid' ? 'Pago' : 'Pendente',
+        exp.isRecurring ? 'Sim' : 'Não',
+        `"${(exp.description || '').replace(/"/g, '""')}"`,
+      ]);
+      const csvContent = [headers, ...rows].map(e => e.join(',')).join('\n');
+      const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(blob);
+      link.download = 'relatorio_despesas.csv';
+      link.click();
+      return;
+    }
+
     const headers = ['ID', 'Data', 'Cliente', 'Emitente', 'Banco', 'Cheque', 'Vencimento', 'Status', 'Bruto', 'Líquido'];
     const rows = filteredTransactions.map(tx => [
       tx.id,
@@ -239,6 +293,55 @@ export const ReportGenerator: React.FC<ReportGeneratorProps> = ({ view, transact
             Listando todos os títulos com status <span className="font-bold text-indigo-600 underline">ATIVO</span> (em aberto na carteira).
           </div>
         );
+      case 'report-expenses':
+        return (
+          <div className="flex flex-wrap gap-4 items-end">
+            <div className="flex flex-col gap-2">
+              <label className="text-xs font-bold text-slate-500 uppercase">Centro de Custo</label>
+              <select
+                value={expenseCategoryFilter}
+                onChange={e => setExpenseCategoryFilter(e.target.value as 'all' | ExpenseCategory)}
+                className="px-4 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm outline-none focus:border-brand-primary font-semibold"
+              >
+                <option value="all">TOTAL (Todas as Categorias)</option>
+                <option value="advocacia">Advocacia</option>
+                <option value="escritorio">Escritório</option>
+                <option value="particular">Particular</option>
+                <option value="outros">Outros</option>
+              </select>
+            </div>
+            <div className="flex flex-col gap-2">
+              <label className="text-xs font-bold text-slate-500 uppercase">Status</label>
+              <select
+                value={expenseStatusFilter}
+                onChange={e => setExpenseStatusFilter(e.target.value as 'all' | 'pending' | 'paid')}
+                className="px-4 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm outline-none focus:border-brand-primary font-semibold"
+              >
+                <option value="all">Todos</option>
+                <option value="pending">Pendentes</option>
+                <option value="paid">Pagos</option>
+              </select>
+            </div>
+            <div className="flex flex-col gap-2">
+              <label className="text-xs font-bold text-slate-500 uppercase">Vencimento Inicial</label>
+              <input
+                type="date"
+                value={startDate}
+                onChange={e => setStartDate(e.target.value)}
+                className="px-4 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm outline-none focus:border-brand-primary"
+              />
+            </div>
+            <div className="flex flex-col gap-2">
+              <label className="text-xs font-bold text-slate-500 uppercase">Vencimento Final</label>
+              <input
+                type="date"
+                value={endDate}
+                onChange={e => setEndDate(e.target.value)}
+                className="px-4 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm outline-none focus:border-brand-primary"
+              />
+            </div>
+          </div>
+        );
       default:
         return null;
     }
@@ -358,9 +461,14 @@ export const ReportGenerator: React.FC<ReportGeneratorProps> = ({ view, transact
              view === 'report-period' ? 'Relatório por Período' : 
              view === 'report-date' ? 'Relatório por Data' :
              view === 'report-returned' ? 'Relatório de Cheques Devolvidos' :
+             view === 'report-expenses' ? 'Relatório de Despesas' :
              'Relatório de Títulos em Aberto'}
           </h1>
-          <p className="text-slate-500 text-xs md:text-sm print:hidden">Gere análises detalhadas das movimentações financeiras.</p>
+          <p className="text-slate-500 text-xs md:text-sm print:hidden">
+            {view === 'report-expenses'
+              ? 'Analise os gastos totais e separados por Advocacia, Escritório e Particular.'
+              : 'Gere análises detalhadas das movimentações financeiras.'}
+          </p>
         </div>
         <div className="flex gap-2 print:hidden">
           <button 
@@ -383,6 +491,91 @@ export const ReportGenerator: React.FC<ReportGeneratorProps> = ({ view, transact
         {renderFilter()}
       </div>
 
+      {view === 'report-expenses' ? (
+        filteredExpenses.length > 0 ? (
+          <div className="space-y-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              <div className="bg-white p-4 rounded-xl border border-slate-100 shadow-sm summary-card">
+                <span className="text-[10px] font-bold text-slate-500 uppercase tracking-widest">Total Geral</span>
+                <p className="text-xl font-bold text-slate-900 mt-1 tabular-nums">
+                  R$ {expenseTotals.total.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                </p>
+                <span className="text-xs text-slate-500">{expenseTotals.count} lançamento(s)</span>
+              </div>
+              <div className="bg-white p-4 rounded-xl border border-slate-100 shadow-sm summary-card">
+                <span className="text-[10px] font-bold text-slate-500 uppercase tracking-widest">Advocacia</span>
+                <p className="text-xl font-bold text-indigo-700 mt-1 tabular-nums">
+                  R$ {expenseTotals.byCat.advocacia.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                </p>
+              </div>
+              <div className="bg-white p-4 rounded-xl border border-slate-100 shadow-sm summary-card">
+                <span className="text-[10px] font-bold text-slate-500 uppercase tracking-widest">Escritório</span>
+                <p className="text-xl font-bold text-amber-700 mt-1 tabular-nums">
+                  R$ {expenseTotals.byCat.escritorio.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                </p>
+              </div>
+              <div className="bg-white p-4 rounded-xl border border-slate-100 shadow-sm summary-card">
+                <span className="text-[10px] font-bold text-slate-500 uppercase tracking-widest">Particular</span>
+                <p className="text-xl font-bold text-rose-700 mt-1 tabular-nums">
+                  R$ {expenseTotals.byCat.particular.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                </p>
+                {expenseTotals.byCat.outros > 0 && (
+                  <span className="text-xs text-slate-500">
+                    Outros: R$ {expenseTotals.byCat.outros.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                  </span>
+                )}
+              </div>
+            </div>
+
+            <div className="bg-white rounded-xl shadow-sm border border-slate-100 overflow-hidden">
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm text-left">
+                  <thead className="bg-slate-50 text-slate-500 font-medium border-b border-slate-100 text-[10px] uppercase tracking-wider">
+                    <tr>
+                      <th className="px-6 py-4">Vencimento</th>
+                      <th className="px-6 py-4">Despesa / Compromisso</th>
+                      <th className="px-6 py-4">Categoria</th>
+                      <th className="px-6 py-4 text-right">Valor (R$)</th>
+                      <th className="px-6 py-4 text-center">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 text-[13px]">
+                    {filteredExpenses.map((exp, idx) => (
+                      <tr key={exp.id} className={idx % 2 === 0 ? 'bg-white' : 'bg-zebra-table'}>
+                        <td className="px-6 py-3.5 text-slate-600 tabular-nums">
+                          {exp.dueDate ? new Date(exp.dueDate + 'T12:00:00').toLocaleDateString('pt-BR') : '-'}
+                        </td>
+                        <td className="px-6 py-3.5">
+                          <div className="font-bold text-slate-800">{exp.name}</div>
+                          {exp.description && <div className="text-xs text-slate-500">{exp.description}</div>}
+                        </td>
+                        <td className="px-6 py-3.5 font-semibold text-slate-700 capitalize">
+                          {exp.category === 'escritorio' ? 'Escritório' : exp.category}
+                        </td>
+                        <td className="px-6 py-3.5 text-right font-bold text-slate-900 tabular-nums">
+                          R$ {exp.amount.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                        </td>
+                        <td className="px-6 py-3.5 text-center">
+                          <span className={`text-xs font-bold ${exp.status === 'paid' ? 'text-emerald-600' : 'text-amber-600'}`}>
+                            {exp.status === 'paid' ? 'PAGO' : 'PENDENTE'}
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        ) : (
+          <div className="bg-white rounded-2xl border border-dashed border-slate-200 py-24 text-center">
+            <BarChart3 className="w-16 h-16 text-slate-200 mx-auto mb-4" />
+            <h3 className="text-lg font-bold text-slate-800">Nenhuma despesa encontrada</h3>
+            <p className="text-slate-500 text-sm">Ajuste os filtros acima ou cadastre novas despesas no módulo Despesas.</p>
+          </div>
+        )
+      ) : (
+      <>
       {filteredTransactions.length > 0 && (
         <>
           {/* Summary Cards - Grouped in Pairs */}
@@ -588,6 +781,8 @@ export const ReportGenerator: React.FC<ReportGeneratorProps> = ({ view, transact
           <h3 className="text-lg font-bold text-slate-800">Nenhum dado encontrado</h3>
           <p className="text-slate-500 text-sm">Selecione os filtros acima para gerar o relatório.</p>
         </div>
+      )}
+      </>
       )}
     </div>
   );

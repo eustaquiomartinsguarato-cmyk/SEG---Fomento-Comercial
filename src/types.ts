@@ -60,6 +60,93 @@ export interface Transaction {
   createdAt: string;
 }
 
+export type ExpenseCategory = 'advocacia' | 'escritorio' | 'particular' | 'outros';
+export type ExpenseRecurrence = 'none' | 'weekly' | 'monthly' | 'bimonthly' | 'quarterly' | 'semiannual' | 'yearly';
+export type ExpenseStatus = 'pending' | 'paid';
+
+export interface ExpenseAttachment {
+  id: string;
+  name: string;
+  type: string;
+  size: number;
+  dataUrl: string;
+  uploadedAt: string;
+}
+
+export interface Expense {
+  id: string;
+  name: string;
+  category: ExpenseCategory;
+  amount: number;
+  dueDate: string;
+  isRecurring: boolean;
+  recurrenceFrequency: ExpenseRecurrence;
+  status: ExpenseStatus;
+  paidAt?: string;
+  description: string;
+  observations: string;
+  attachments?: ExpenseAttachment[];
+  createdAt: string;
+}
+
+export type CrmStage =
+  | 'novo_contato'
+  | 'qualificacao'
+  | 'proposta'
+  | 'follow_up'
+  | 'fechado'
+  | 'perdido';
+
+export type CrmQualification = 'frio' | 'morno' | 'quente' | 'vip';
+
+export interface CrmActivity {
+  id: string;
+  type: 'nota' | 'whatsapp' | 'ligacao' | 'etapa' | 'follow_up';
+  description: string;
+  createdAt: string;
+}
+
+export interface CrmLead {
+  id: string;
+  name: string;
+  phone: string;
+  email?: string;
+  document?: string;
+  clientId?: string;
+  subject: string;
+  stage: CrmStage;
+  qualification: CrmQualification;
+  score: number;
+  estimatedValue: number;
+  origin: string;
+  nextFollowUpAt?: string;
+  nextFollowUpNote?: string;
+  notes: string;
+  activities?: CrmActivity[];
+  createdAt: string;
+}
+
+export type ScheduledMessageStatus = 'pending' | 'sent' | 'failed' | 'cancelled';
+export type ScheduledMessageRecurrence = 'once' | 'daily' | 'weekly' | 'monthly';
+export type ScheduledMessageCategory = 'follow_up' | 'cobranca' | 'boas_vindas' | 'lembrete' | 'outro';
+
+export interface ScheduledMessage {
+  id: string;
+  leadId?: string;
+  clientId?: string;
+  recipientName: string;
+  phone: string;
+  message: string;
+  category: ScheduledMessageCategory;
+  scheduledFor: string; // ISO or YYYY-MM-DDTHH:mm
+  recurrence: ScheduledMessageRecurrence;
+  status: ScheduledMessageStatus;
+  sentAt?: string;
+  dispatchMode?: 'api' | 'whatsapp_web';
+  errorMessage?: string;
+  createdAt: string;
+}
+
 export interface SystemSettings {
   companyName: string;
   defaultInterestRate: number;
@@ -82,6 +169,10 @@ export type View =
   | 'discount' 
   | 'history' 
   | 'returned' 
+  | 'crm-kanban'
+  | 'whatsapp-crm'
+  | 'financial-control'
+  | 'expenses'
   | 'report-client' 
   | 'report-period' 
   | 'report-date' 
@@ -89,6 +180,7 @@ export type View =
   | 'report-code'
   | 'report-returned'
   | 'report-open'
+  | 'report-expenses'
   | 'users'
   | 'settings';
 

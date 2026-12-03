@@ -4,7 +4,7 @@
  */
 
 import { initializeApp } from 'firebase/app';
-import { getFirestore, collection, addDoc, getDocs, updateDoc, doc, deleteDoc, query, where, setDoc, onSnapshot, orderBy } from 'firebase/firestore';
+import { getFirestore, collection, addDoc, getDocFromServer, doc, deleteDoc, query, setDoc, onSnapshot, orderBy } from 'firebase/firestore';
 import { getAuth, signInAnonymously } from 'firebase/auth';
 import firebaseConfigData from '../../firebase-applet-config.json';
 import { storage } from './storage';
@@ -26,6 +26,17 @@ const app = initializeApp(firebaseConfig);
 const databaseId = import.meta.env.VITE_FIREBASE_DATABASE_ID || firebaseConfigData.firestoreDatabaseId || 'ai-studio-35e9fbbe-b8c4-4bfa-9808-c3fd6524814a';
 export const db = getFirestore(app, databaseId);
 export const auth = getAuth(app);
+
+async function testConnection() {
+  try {
+    await getDocFromServer(doc(db, 'test', 'connection'));
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('the client is offline')) {
+      console.error('Please check your Firebase configuration.');
+    }
+  }
+}
+testConnection();
 
 export enum OperationType {
   CREATE = 'create',
@@ -84,6 +95,12 @@ function triggerFallbackUpdate(collName: string) {
       data = storage.getTransactions();
     } else if (collName === 'settings') {
       data = [storage.getSettings()];
+    } else if (collName === 'expenses') {
+      data = storage.getExpenses();
+    } else if (collName === 'crm_leads') {
+      data = storage.getCrmLeads();
+    } else if (collName === 'crm_messages') {
+      data = storage.getCrmMessages();
     } else if (collName === 'users') {
       data = [];
     }
@@ -187,6 +204,24 @@ export const saveItem = async (collName: string, item: any) => {
       storage.saveTransactions(current);
     } else if (collName === 'settings') {
       storage.saveSettings(dataToSave);
+    } else if (collName === 'expenses') {
+      const current = storage.getExpenses();
+      const index = current.findIndex(e => e.id === item.id);
+      if (index > -1) current[index] = dataToSave;
+      else current.push(dataToSave);
+      storage.saveExpenses(current);
+    } else if (collName === 'crm_leads') {
+      const current = storage.getCrmLeads();
+      const index = current.findIndex(l => l.id === item.id);
+      if (index > -1) current[index] = dataToSave;
+      else current.push(dataToSave);
+      storage.saveCrmLeads(current);
+    } else if (collName === 'crm_messages') {
+      const current = storage.getCrmMessages();
+      const index = current.findIndex(m => m.id === item.id);
+      if (index > -1) current[index] = dataToSave;
+      else current.push(dataToSave);
+      storage.saveCrmMessages(current);
     }
     
     // Notify fallback subscribers of the changes
@@ -241,6 +276,15 @@ export const deleteItem = async (collName: string, id: string) => {
     } else if (collName === 'transactions') {
       const current = storage.getTransactions().filter(t => t.id !== id);
       storage.saveTransactions(current);
+    } else if (collName === 'expenses') {
+      const current = storage.getExpenses().filter(e => e.id !== id);
+      storage.saveExpenses(current);
+    } else if (collName === 'crm_leads') {
+      const current = storage.getCrmLeads().filter(l => l.id !== id);
+      storage.saveCrmLeads(current);
+    } else if (collName === 'crm_messages') {
+      const current = storage.getCrmMessages().filter(m => m.id !== id);
+      storage.saveCrmMessages(current);
     }
     triggerFallbackUpdate(collName);
   } catch (err) {

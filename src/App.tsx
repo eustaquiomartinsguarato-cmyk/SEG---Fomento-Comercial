@@ -20,13 +20,22 @@ import {
   Transaction, 
   SystemSettings, 
   TransactionStatus,
-  AppUser
+  AppUser,
+  Expense,
+  CrmLead,
+  ScheduledMessage
 } from './types';
 import { db, saveItem, deleteItem, subscribeToCollection, auth, loginAnonymously } from './lib/firebase';
+import { generateId } from './lib/storage';
 import { motion, AnimatePresence } from 'motion/react';
 import { Settings, Info, CreditCard, LogOut, ExternalLink, AlertCircle, Menu } from 'lucide-react';
 import { UserManager } from './components/UserManager';
 import { GlobalLoader } from './components/GlobalLoader';
+import { ExpenseManager, getNextRecurrenceDate } from './components/ExpenseManager';
+import { FinancialControl } from './components/FinancialControl';
+import { CrmKanban } from './components/CrmKanban';
+import { WhatsAppCrm, getNextMessageDate } from './components/WhatsAppCrm';
+import { DueAlertsBanner } from './components/DueAlertsBanner';
 
 export default function App() {
   const [session, setSession] = useState<{ role: UserRole, name: string, username: string } | null>(() => {
@@ -37,6 +46,9 @@ export default function App() {
   const [clients, setClients] = useState<Client[]>([]);
   const [banks, setBanks] = useState<Bank[]>([]);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
+  const [expenses, setExpenses] = useState<Expense[]>([]);
+  const [crmLeads, setCrmLeads] = useState<CrmLead[]>([]);
+  const [crmMessages, setCrmMessages] = useState<ScheduledMessage[]>([]);
   const [notifications, setNotifications] = useState<import('./types').SystemNotification[]>([]);
   const [users, setUsers] = useState<AppUser[]>([]);
   const [settings, setSettings] = useState<SystemSettings>({
@@ -50,6 +62,7 @@ export default function App() {
   const [loading, setLoading] = useState(true);
   const [showOverlay, setShowOverlay] = useState(false);
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
+  const [chatTarget, setChatTarget] = useState<{ name: string; phone: string } | null>(null);
 
   const triggerLoader = () => {
     setShowOverlay(true);
@@ -57,6 +70,8 @@ export default function App() {
       setShowOverlay(false);
     }, 1000);
   };
+
+  const autoDispatchLockRef = React.useRef(false);
 
   useEffect(() => {
     // Listen for Firebase auth state Changes
@@ -87,7 +102,7 @@ export default function App() {
 
     setLoading(true);
     let loadedCount = 0;
-    const totalToLoad = 6;
+    const totalToLoad = 9;
 
     const checkLoaded = () => {
       loadedCount++;
@@ -149,6 +164,21 @@ export default function App() {
       checkLoaded();
     }, 'createdAt');
 
+    const unsubExpenses = subscribeToCollection<Expense>('expenses', (data) => {
+      setExpenses(data);
+      checkLoaded();
+    }, 'createdAt');
+
+    const unsubCrmLeads = subscribeToCollection<CrmLead>('crm_leads', (data) => {
+      setCrmLeads(data);
+      checkLoaded();
+    }, 'createdAt');
+
+    const unsubCrmMessages = subscribeToCollection<ScheduledMessage>('crm_messages', (data) => {
+      setCrmMessages(data);
+      checkLoaded();
+    }, 'createdAt');
+
     // Migration from localStorage to Firestore (Once)
     const performMigration = async (collName: string, storageKey: string) => {
       try {
@@ -194,8 +224,82 @@ export default function App() {
       unsubUsers();
       unsubSettings();
       unsubNotifications();
+      unsubExpenses();
+      unsubCrmLeads();
+      unsubCrmMessages();
     };
   }, [session, isFirebaseReady]);
+
+  // Background auto-dispatcher for scheduled WhatsApp messages when external API is connected
+  useEffect(() => {
+    if (!session) return;
+
+    const runAutoDispatch = async () => {
+      if (autoDispatchLockRef.current) return;
+      const nowMs = Date.now();
+      const dueList = crmMessages.filter(
+        m => m.status === 'pending' && m.scheduledFor && new Date(m.scheduledFor).getTime() <= nowMs
+      );
+      if (dueList.length === 0) return;
+
+      autoDispatchLockRef.current = true;
+      try {
+        const statusRes = await fetch('/api/whatsapp/status');
+        if (!statusRes.ok) return;
+        const statusData = (await statusRes.json()) as { connected?: boolean; provider?: string };
+        if (!statusData.connected || statusData.provider === 'web_direct') {
+          return;
+        }
+
+        for (const msg of dueList) {
+          const text = msg.message
+            .replace(/\{nome\}/gi, msg.recipientName || 'Cliente')
+            .replace(/\{empresa\}/gi, settings.companyName || 'S.E.G');
+          const sendRes = await fetch('/api/whatsapp/send', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ phone: msg.phone, message: text }),
+          });
+          const sendJson = (await sendRes.json().catch(() => ({}))) as any;
+          if (sendRes.ok && sendJson.mode === 'api') {
+            await saveItem('crm_messages', {
+              ...msg,
+              status: 'sent',
+              sentAt: new Date().toISOString(),
+              dispatchMode: 'api',
+              errorMessage: undefined,
+            });
+            if (msg.recurrence !== 'once') {
+              await saveItem('crm_messages', {
+                ...msg,
+                id: generateId(),
+                scheduledFor: getNextMessageDate(msg.scheduledFor, msg.recurrence),
+                status: 'pending',
+                sentAt: undefined,
+                dispatchMode: undefined,
+                errorMessage: undefined,
+                createdAt: new Date().toISOString(),
+              });
+            }
+          } else if (!sendRes.ok) {
+            await saveItem('crm_messages', {
+              ...msg,
+              status: 'failed',
+              errorMessage: sendJson?.error || 'Falha no envio automático',
+            });
+          }
+        }
+      } catch {
+        // Ignore transient network failures
+      } finally {
+        autoDispatchLockRef.current = false;
+      }
+    };
+
+    const timer = setInterval(runAutoDispatch, 30000);
+    runAutoDispatch();
+    return () => clearInterval(timer);
+  }, [session, crmMessages, settings.companyName]);
 
   const handleSaveClient = async (client: Client) => {
     setLoading(true);
@@ -258,6 +362,86 @@ export default function App() {
     setLoading(true);
     try {
       await deleteItem('users', id);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleSaveExpense = async (expense: Expense) => {
+    setLoading(true);
+    try {
+      await saveItem('expenses', expense);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleDeleteExpense = async (id: string) => {
+    setLoading(true);
+    try {
+      await deleteItem('expenses', id);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleMarkExpensePaid = async (expense: Expense) => {
+    setLoading(true);
+    try {
+      const todayStr = new Date().toISOString().split('T')[0];
+      await saveItem('expenses', {
+        ...expense,
+        status: 'paid',
+        paidAt: todayStr,
+      });
+
+      if (expense.isRecurring && expense.recurrenceFrequency !== 'none') {
+        const nextDueDate = getNextRecurrenceDate(expense.dueDate, expense.recurrenceFrequency);
+        await saveItem('expenses', {
+          ...expense,
+          id: generateId(),
+          dueDate: nextDueDate,
+          status: 'pending',
+          paidAt: undefined,
+          createdAt: new Date().toISOString(),
+        });
+      }
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleSaveLead = async (lead: CrmLead) => {
+    setLoading(true);
+    try {
+      await saveItem('crm_leads', lead);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleDeleteLead = async (id: string) => {
+    setLoading(true);
+    try {
+      await deleteItem('crm_leads', id);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleSaveMessage = async (msg: ScheduledMessage) => {
+    setLoading(true);
+    try {
+      await saveItem('crm_messages', msg);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleDeleteMessage = async (id: string) => {
+    setLoading(true);
+    try {
+      await deleteItem('crm_messages', id);
     } finally {
       setLoading(false);
     }
@@ -421,6 +605,54 @@ export default function App() {
             onEditTransaction={handleEditTransaction}
           />
         );
+      case 'crm-kanban':
+        return (
+          <CrmKanban
+            leads={crmLeads}
+            clients={clients}
+            onSaveLead={handleSaveLead}
+            onDeleteLead={handleDeleteLead}
+            onConvertToClient={handleSaveClient}
+            onScheduleMessage={handleSaveMessage}
+            onOpenWhatsAppTab={() => setActiveView('whatsapp-crm')}
+            onOpenWhatsAppChat={(lead) => {
+              setChatTarget({ name: lead.name, phone: lead.phone });
+              setActiveView('whatsapp-crm');
+            }}
+          />
+        );
+      case 'whatsapp-crm':
+        return (
+          <WhatsAppCrm
+            leads={crmLeads}
+            clients={clients}
+            messages={crmMessages}
+            companyName={settings.companyName || 'S.E.G'}
+            onSaveMessage={handleSaveMessage}
+            onDeleteMessage={handleDeleteMessage}
+            onSaveLead={handleSaveLead}
+            onOpenKanban={() => setActiveView('crm-kanban')}
+            initialChatTarget={chatTarget}
+            onClearInitialChatTarget={() => setChatTarget(null)}
+          />
+        );
+      case 'financial-control':
+        return (
+          <FinancialControl
+            transactions={transactions}
+            expenses={expenses}
+            onNavigate={setActiveView}
+            onMarkExpensePaid={handleMarkExpensePaid}
+          />
+        );
+      case 'expenses':
+        return (
+          <ExpenseManager
+            expenses={expenses}
+            onSave={handleSaveExpense}
+            onDelete={handleDeleteExpense}
+          />
+        );
       case 'report-client':
       case 'report-type':
       case 'report-code':
@@ -428,7 +660,8 @@ export default function App() {
       case 'report-date':
       case 'report-returned':
       case 'report-open':
-        return <ReportGenerator view={activeView} transactions={transactions} clients={clients} banks={banks} />;
+      case 'report-expenses':
+        return <ReportGenerator view={activeView} transactions={transactions} clients={clients} banks={banks} expenses={expenses} />;
       case 'users':
         return <UserManager users={users} onSave={handleSaveUser} onDelete={handleDeleteUser} />;
       case 'returned':
@@ -528,6 +761,25 @@ export default function App() {
   const unreadNotificationsCount = notifications.filter(n => !n.read).length;
   const returnedCount = transactions.filter(t => t.status === 'returned').length;
 
+  const localNow = new Date();
+  const localTodayStr = `${localNow.getFullYear()}-${String(localNow.getMonth() + 1).padStart(2, '0')}-${String(localNow.getDate()).padStart(2, '0')}`;
+  const todayMidMs = new Date(localTodayStr + 'T12:00:00').getTime();
+
+  const urgentExpensesCount = expenses.filter(exp => {
+    if (exp.status !== 'pending' || !exp.dueDate) return false;
+    const dueMs = new Date(exp.dueDate + 'T12:00:00').getTime();
+    const diffDays = Math.round((dueMs - todayMidMs) / (1000 * 60 * 60 * 24));
+    return diffDays <= 3;
+  }).length;
+
+  const urgentCrmCount =
+    crmLeads.filter(
+      l => l.stage !== 'fechado' && l.stage !== 'perdido' && l.nextFollowUpAt && l.nextFollowUpAt <= localTodayStr
+    ).length +
+    crmMessages.filter(
+      m => m.status === 'pending' && m.scheduledFor && new Date(m.scheduledFor).getTime() <= Date.now()
+    ).length;
+
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col md:flex-row print:bg-white">
       <GlobalLoader isVisible={showOverlay} />
@@ -556,6 +808,8 @@ export default function App() {
         authName={session.name} 
         onLogout={handleLogout} 
         returnedCount={returnedCount}
+        urgentExpensesCount={urgentExpensesCount}
+        urgentCrmCount={urgentCrmCount}
         notificationsCount={unreadNotificationsCount}
         onClearNotifications={handleClearNotifications}
         showLoader={triggerLoader}
@@ -570,6 +824,13 @@ export default function App() {
             Sincronizando Dados
           </div>
         )}
+        <DueAlertsBanner
+          expenses={expenses}
+          leads={crmLeads}
+          messages={crmMessages}
+          onNavigate={setActiveView}
+          onMarkExpensePaid={handleMarkExpensePaid}
+        />
         <AnimatePresence mode="wait">
           <motion.div
             key={activeView}
